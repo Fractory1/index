@@ -108,6 +108,16 @@
     .hud-scalable-center {
       transform-origin: center center;
     }
+  button:active:not(:disabled) { transform: scale(0.96); }
+  .hotbar-btn:active:not(:disabled) { transform: translateY(-1px) scale(0.96); }
+  @keyframes popAnim { 0% { transform: scale(1); } 40% { transform: scale(1.16); } 100% { transform: scale(1); } }
+  .pop-anim { animation: popAnim 0.45s ease-out; }
+  @keyframes flashUp { 0% { color: #34d399; text-shadow: 0 0 10px #34d399; transform: scale(1.12); } 100% { text-shadow: none; transform: scale(1); } }
+  @keyframes flashDown { 0% { color: #f87171; text-shadow: 0 0 10px #f87171; transform: scale(1.08); } 100% { text-shadow: none; transform: scale(1); } }
+  .flash-up { animation: flashUp 0.7s ease-out; display: inline-block; }
+  .flash-down { animation: flashDown 0.7s ease-out; display: inline-block; }
+  @keyframes slideUpIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  #operator-panel, #hud-bottom-dock { animation: slideUpIn 0.25s ease-out; }
   </style>
 </head>
 <body class="w-screen h-screen relative overflow-hidden">
@@ -157,13 +167,12 @@
           </div>
         </button>
 
-        <!-- Operadores (libres / total) y acceso al Modo Operador -->
-        <button onclick="toggleOperatorMode()" id="op-badge-btn" title="Modo Operador (tecla O o Tab)" class="glass-panel hover:border-cyan-400/60 rounded-xl px-2 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1.5 sm:gap-2 shadow-lg transition cursor-pointer">
+        <!-- Población de operadores (actual / máxima) -->
+        <button onclick="openMainStorageInspector()" id="op-badge-btn" title="Población de operadores (clic: abrir el Almacén Principal para generar más)" class="glass-panel hover:border-cyan-400/60 rounded-xl px-2 sm:px-3 py-1 sm:py-1.5 flex items-center gap-1.5 sm:gap-2 shadow-lg transition cursor-pointer">
           <div class="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-cyan-500/20 border border-cyan-500/50 flex items-center justify-center text-cyan-300 text-xs sm:text-sm">👷</div>
           <div class="text-left">
             <div class="text-[8px] sm:text-[9px] uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1">
-              <span>Operadores</span>
-              <span id="ui-op-mode-key" class="text-cyan-300 font-mono">[O / Tab]</span>
+              <span>Población</span>
             </div>
             <div id="ui-operators" class="font-industrial text-[11px] sm:text-sm font-bold text-cyan-300 leading-none">3 libres / 3</div>
           </div>
@@ -222,10 +231,10 @@
         <button onclick="toggleTutorial()" class="text-slate-400 hover:text-white text-sm px-1.5 py-0.5 rounded bg-slate-800 cursor-pointer">✕</button>
       </div>
       <ul class="space-y-1.5 leading-relaxed text-[11px] sm:text-xs">
-        <li><strong class="text-amber-300">1. Inicio desde Cero:</strong> Ya no se mina a clics. Pulsa <strong>O</strong> (o <strong>Tab</strong>) para entrar en <strong>Modo Operador</strong>, selecciona operadores (clic izq. o arrastra un área) y haz <strong>clic derecho</strong> sobre un yacimiento para que minen (1 ud/30 s al inicio). Clic izq. sobre un yacimiento muestra su reserva.</li>
-        <li><strong class="text-amber-300">1a. Obras y entrega:</strong> Al colocar una estructura se crea una <strong>obra</strong>: selecciona operadores en Modo Operador y envíalos con <strong>clic der. sobre la obra</strong> (solo construyen los que designes; más operadores = más rápido). Al minar, cargan hasta 4 unidades y las llevan al <strong>almacén más cercano</strong>; clic der. sobre un almacén elige dónde entregan. El desmantelado solo está en el botón del menú del edificio.</li>
+        <li><strong class="text-amber-300">1. Inicio desde Cero:</strong> Ya no se mina a clics. Los operadores están siempre activos: selecciónalos con clic izq. (o arrastra un área) y haz <strong>clic derecho</strong> sobre un yacimiento para que minen (1 ud/30 s al inicio). Clic izq. sobre un yacimiento muestra su reserva. Construyes desde el submenú <strong>🏗️ Construir</strong> del panel de Operadores (tecla <strong>B</strong> o <strong>Tab</strong>).</li>
+        <li><strong class="text-amber-300">1a. Obras y entrega:</strong> Al colocar una estructura se crea una <strong>obra</strong>: selecciona operadores y envíalos con <strong>clic der. sobre la obra</strong> (solo construyen los que designes; más operadores = más rápido). Al minar, cargan hasta 4 unidades y las llevan al <strong>almacén más cercano</strong>; clic der. sobre un almacén elige dónde entregan. El desmantelado solo está en el botón del menú del edificio.</li>
         <li><strong class="text-sky-300">1c. Cableado:</strong> Nada se conecta solo: selecciona un Poste o Generador, pulsa <strong>Cablear equipo</strong> y haz clic en el equipo dentro de su alcance (1 cobre por cable).</li>
-        <li><strong class="text-cyan-300">1b. Operadores:</strong> Cada máquina necesita <strong>energía + ≥1 operador</strong> (máx. 10). Clic der. sobre una estructura asigna operadores; cada operador extra da +10% a sus estadísticas. Recluta más en el <strong>Centro de Reclutamiento</strong> (solo dinero).</li>
+        <li><strong class="text-cyan-300">1b. Operadores:</strong> Cada máquina necesita <strong>energía + ≥1 operador</strong> (máx. 10). Clic der. sobre una estructura asigna operadores; cada operador extra da +10% a sus estadísticas. Se generan en el <strong>Almacén Principal</strong> (30 créditos, solo dinero); la población máxima es 10 y cada <strong>Barraca</strong> suma +5. Sin límites de construcción, salvo 2 Bancos.</li>
         <li><strong class="text-sky-300">2. Red Eléctrica:</strong> Extractores y fábricas requieren estar dentro del radio de un <strong>Poste Eléctrico</strong> conectado a un Generador.</li>
         <li><strong class="text-cyan-300">3. Logística:</strong> Las bandas se conectan automáticamente al orientarse (salvo a 180° opuestos). Usa la <strong>Banda Filtro</strong> y el <strong>Distribuidor 1→3</strong> para clasificar líneas.</li>
         <li><strong class="text-emerald-300">4. Almacenes:</strong> Extraen materiales hacia fábricas/hornos adyacentes o hacia bandas conectadas.</li>
@@ -249,11 +258,11 @@
       </div>
     </div>
 
-    <!-- Panel de Operadores (visible en Modo Operador) -->
-    <div id="operator-panel" class="hidden fixed right-1.5 sm:right-3 bottom-24 sm:bottom-28 z-20 w-[58vw] max-w-[280px] glass-panel rounded-2xl p-2.5 shadow-2xl border-cyan-500/40 pointer-events-auto text-[11px]">
-      <div class="flex items-center justify-between mb-1.5">
+    <!-- Panel de Operadores (siempre activo) con el submenú de construcción -->
+    <div id="operator-panel" class="fixed right-1.5 sm:right-3 bottom-40 sm:bottom-44 z-20 w-[58vw] max-w-[280px] glass-panel rounded-2xl p-2.5 shadow-2xl border-cyan-500/40 pointer-events-auto text-[11px]">
+      <div class="flex items-center justify-between gap-2 mb-1.5">
         <h3 class="font-industrial font-bold text-xs text-cyan-300 flex items-center gap-1.5"><span>👷</span> OPERADORES</h3>
-        <button onclick="setOperatorMode(false)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 text-xs cursor-pointer">✕</button>
+        <button id="build-menu-btn" onclick="toggleBuildMenu()" class="px-2 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/45 border border-amber-500/60 text-amber-200 text-[10px] font-bold cursor-pointer">🏗️ Construir ▾</button>
       </div>
       <div id="op-panel-summary" class="mb-1.5 text-[10px] text-slate-300 leading-snug"></div>
       <div class="flex gap-1 mb-1.5">
@@ -261,7 +270,7 @@
         <button onclick="selectFreeOperators()" class="flex-1 px-1.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-bold text-slate-200 cursor-pointer">Libres</button>
         <button onclick="clearOperatorSelection()" class="flex-1 px-1.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-bold text-slate-200 cursor-pointer">Ninguno</button>
       </div>
-      <div id="op-panel-list" class="max-h-40 overflow-y-auto space-y-1 pr-1"></div>
+      <div id="op-panel-list" class="max-h-32 overflow-y-auto space-y-1 pr-1"></div>
     </div>
 
     <!-- Tooltip Retardado (1s) de Construcción -->
@@ -469,15 +478,23 @@
     const BANK_CYCLE = 60;              // s de funcionamiento por pago de interés (1 minuto)
     const BANK_BASE_RATE = 0.01;        // 1% por ciclo
     const BANK_RATE_PER_LEVEL = 0.02;   // 7 niveles: 1% -> 15%
-    const BANK_MAX_DEPOSIT = 100000;    // capital máximo por banco (antes de bonificación de operadores)
+    const BANK_MAX_DEPOSIT = 1500;      // capital máx. por nivel de interés (nivel 0: 1.500 … nivel 7: 12.000)
     const PATCH_MIN_GAP = 6;            // casillas libres mínimas entre yacimientos
     const INITIAL_PATCH_MIN_DIST = 11;  // distancia mínima entre centros de los 4 yacimientos iniciales
     const MAIN_STORAGE_CAP = 200;
     const COAL_BASE_DURATION = 30;      // s por unidad de carbón
     const OP_SIZE = TILE_SIZE / 5;      // tamaño visual y hitbox del operador (1/5 de casilla)
     const OP_SPEED = TILE_SIZE * 2.6;   // px/s
-    const OP_START_COUNT = 3;
-    const MAX_OPERATORS = 60;
+    const OP_START_COUNT = 5;           // operadores iniciales
+    const MAX_OPERATORS = 200;          // tope técnico (la población real la limita el alojamiento)
+    const POP_BASE_CAP = 10;            // límite de población inicial
+    const POP_PER_BARRACKS = 5;         // +5 de límite por cada Barraca terminada
+    const OP_COST = 30;                 // créditos por operador generado (solo dinero)
+    const OP_SPAWN_TIME = 5;            // s para generar un operador en el Almacén Principal
+    const OP_QUEUE_MAX = 5;             // operadores en cola de generación
+    const BARRACKS_COST_GROWTH = 1.3;   // cada Barraca adicional cuesta un 30% más (escalado progresivo)
+    const BANK_LIMIT = 2;               // única excepción a la ausencia de límites de construcción
+    const START_CREDITS = 60;           // capital inicial
     const MAX_OPS_PER_BUILDING = 10;
     const OP_BONUS_PER_EXTRA = 0.10;    // +10% por operador adicional
     const OP_MINE_INTERVALS = [30, 21, 14, 9, 7, 5]; // s/ud según nivel de "Herramientas de Operador" (0..5); base 1 ud / 30 s
@@ -490,7 +507,7 @@
     const BUILD_TIMES = {
       belt: 0.8, fast_belt: 1.2, splitter: 2, pole: 3, substation: 8, solar: 8,
       miner: 8, adv_miner: 14, smelter: 10, assembler: 12, storage: 12, terminal: 8,
-      generator: 10, reactor: 25, recruiter: 15, bank: 20, main_storage: 0
+      generator: 10, reactor: 25, barracks: 15, bank: 20, main_storage: 0
     };
 
     const DEVICE_PRESETS = [
@@ -510,7 +527,7 @@
       toggleSpeed: ' ',
       skillsMenu: 'k',
       marketMenu: 'm',
-      operatorMode: 'o'
+      buildMenu: 'b'
     };
 
     const KEYBIND_LABELS = {
@@ -520,7 +537,7 @@
       toggleSpeed: 'Pausar / Reanudar Simulación',
       skillsMenu: 'Abrir Árbol de Habilidades',
       marketMenu: 'Abrir Mercado Dinámico',
-      operatorMode: 'Alternar Modo Operador (Tab también funciona)'
+      buildMenu: 'Abrir / cerrar el submenú de construcción (Tab también funciona)'
     };
 
     const ITEMS = {
@@ -619,11 +636,11 @@
         baseLimit: 2, reqSkill: null,
         desc: 'Deposita dinero y genera 1% de interés por minuto (mejorable hasta 15%). Requiere energía y 1 operador.'
       },
-      recruiter: {
-        id: 'recruiter', category: 'operators', name: 'Centro de Reclutamiento', short: 'Reclutador',
-        cost: 250, matCost: {}, power: -20, speedMult: 1.0, icon: '🪖', color: '#22d3ee',
-        baseLimit: 2, reqSkill: null,
-        desc: 'Recluta Operadores pagando únicamente dinero. Requiere energía y 1 operador asignado.'
+      barracks: {
+        id: 'barracks', category: 'operators', name: 'Barracas', short: 'Barracas',
+        cost: 200, matCost: { iron_ore: 25, stone: 20 }, power: 0, speedMult: 1.0, icon: '🏠', color: '#22d3ee',
+        baseLimit: 0, reqSkill: null,
+        desc: 'Aloja operadores: +5 al límite de población. Cada Barraca adicional cuesta un 30% más. No requiere energía ni operadores.'
       },
       pole: {
         id: 'pole', category: 'energy', name: 'Poste Eléctrico', short: 'Poste Red',
@@ -658,7 +675,7 @@
     };
 
     // Estructuras que requieren energía + al menos 1 operador (el resto son infraestructura pasiva)
-    const OPERATOR_STAFFED = ['miner', 'adv_miner', 'smelter', 'assembler', 'terminal', 'generator', 'reactor', 'recruiter', 'bank'];
+    const OPERATOR_STAFFED = ['miner', 'adv_miner', 'smelter', 'assembler', 'terminal', 'generator', 'reactor', 'bank'];
     const OPERATOR_OPTIONAL = ['storage', 'main_storage']; // solo bonificación (capacidad y velocidad de despacho)
     for (const [bid, bcfg] of Object.entries(BUILDINGS)) {
       bcfg.needsOperators = OPERATOR_STAFFED.includes(bid);
@@ -678,7 +695,7 @@
       throughput:    { name: 'Cinta de Despacho', icon: '🚚', max: 3, money: 110, items: { iron_plate: 6, copper_plate: 4 }, scale: 1.6, desc: '+25% velocidad de despacho por nivel.' },
       sale_bonus:    { name: 'Corredor Comercial', icon: '💱', max: 5, money: 160, items: { iron_plate: 8, copper_plate: 6 }, scale: 1.7, desc: '+4% ingresos por exportación por nivel.' },
       interest:      { name: 'Tasa de Interés', icon: '📈', max: 7, money: 500, items: { iron_plate: 6, copper_plate: 4 }, scale: 1.55, desc: '+2% de interés por minuto por nivel (1% → 15%).' },
-      recruit_speed: { name: 'Programa de Formación', icon: '🎓', max: 5, money: 130, items: { iron_ore: 10, copper_ore: 8 }, scale: 1.6, desc: '+20% velocidad de formación por nivel.' }
+      recruit_speed: { name: 'Programa de Formación', icon: '🎓', max: 5, money: 130, items: { iron_ore: 10, copper_ore: 8 }, scale: 1.6, desc: '+20% velocidad de generación de operadores por nivel (Almacén Principal).' }
     };
     const STRUCT_UPGRADES = {
       miner: ['extract_speed', 'buffer'],
@@ -691,9 +708,8 @@
       pole: ['range'],
       substation: ['range'],
       storage: ['capacity', 'throughput'],
-      main_storage: ['capacity', 'throughput'],
+      main_storage: ['capacity', 'throughput', 'recruit_speed'],
       terminal: ['sale_bonus'],
-      recruiter: ['recruit_speed'],
       bank: ['interest']
     };
 
@@ -748,28 +764,28 @@
         id: 'unlock_terminal', tab: 'unlocks',
         name: 'Terminal de Exportación',
         icon: '💰', maxRank: 1,
-        desc: 'Desbloquea la Terminal de Exportación automática (límite 2).',
+        desc: 'Desbloquea la Terminal de Exportación automática.',
         costMoney: 1400, costItems: { iron_plate: 100, copper_plate: 80 },
         prereq: null,
-        effects: { limits: { terminal: 2 } }
+        effects: {}
       },
       {
         id: 'unlock_fast_belt', tab: 'unlocks',
         name: 'Bandas de Alta Velocidad',
         icon: '⏩', maxRank: 1,
-        desc: 'Desbloquea la Banda Mk2 (+85% velocidad, límite 35).',
+        desc: 'Desbloquea la Banda Mk2 (+85% velocidad).',
         costMoney: 2100, costItems: { gear: 80, copper_wire: 100 },
         prereq: null,
-        effects: { limits: { fast_belt: 35 } }
+        effects: {}
       },
       {
         id: 'unlock_solar', tab: 'unlocks',
         name: 'Paneles Solares',
         icon: '☀️', maxRank: 1,
-        desc: 'Desbloquea el Panel Solar (80 kW sin combustible, límite 4).',
+        desc: 'Desbloquea el Panel Solar (80 kW sin combustible).',
         costMoney: 1800, costItems: { copper_plate: 120, brick: 60 },
         prereq: null,
-        effects: { limits: { solar: 4 } }
+        effects: {}
       },
       {
         id: 'unlock_electronics', tab: 'unlocks',
@@ -784,19 +800,19 @@
         id: 'unlock_substation', tab: 'unlocks',
         name: 'Subestaciones Eléctricas',
         icon: '📡', maxRank: 1,
-        desc: 'Desbloquea la Subestación de amplio alcance (6.5 celdas, límite 4).',
+        desc: 'Desbloquea la Subestación de amplio alcance (6.5 celdas).',
         costMoney: 3200, costItems: { circuit: 50, iron_plate: 120 },
         prereq: 'unlock_electronics',
-        effects: { limits: { substation: 4 } }
+        effects: {}
       },
       {
         id: 'unlock_adv_miner', tab: 'unlocks',
         name: 'Extractores Avanzados Mk2',
         icon: '🚜', maxRank: 1,
-        desc: 'Desbloquea el Extractor Avanzado (x2.1 velocidad, límite 4).',
+        desc: 'Desbloquea el Extractor Avanzado (x2.1 velocidad).',
         costMoney: 3800, costItems: { circuit: 60, gear: 100 },
         prereq: 'unlock_electronics',
-        effects: { limits: { adv_miner: 4 } }
+        effects: {}
       },
       {
         id: 'unlock_batteries', tab: 'unlocks',
@@ -811,10 +827,10 @@
         id: 'unlock_reactor', tab: 'unlocks',
         name: 'Generación Pesada 500kW',
         icon: '☢️', maxRank: 1,
-        desc: 'Desbloquea el Generador Avanzado de 500 kW (límite 2).',
+        desc: 'Desbloquea el Generador Avanzado de 500 kW.',
         costMoney: 6800, costItems: { battery: 50, gear: 120 },
         prereq: 'unlock_batteries',
-        effects: { limits: { reactor: 2 } }
+        effects: {}
       },
       {
         id: 'unlock_engines', tab: 'unlocks',
@@ -827,30 +843,30 @@
       },
       {
         id: 'upg_logistics_cap', tab: 'upgrades',
-        name: 'Ampliación Logística',
-        icon: '📦', maxRank: 4,
-        desc: '+25 Bandas Transportadoras y +2 Almacenes Estándar máximos por nivel.',
+        name: 'Cintas Reforzadas',
+        icon: '🚚', maxRank: 4,
+        desc: '+10% de velocidad en todas las bandas transportadoras por nivel.',
         costMoney: 900, costItems: { iron_plate: 60, stone: 60 },
         prereq: null,
-        effects: { limits: { belt: 25, storage: 2 } }
+        effects: { passive: 'beltSpeed', val: 0.10 }
       },
       {
         id: 'upg_industry_cap', tab: 'upgrades',
-        name: 'Concesión Industrial',
-        icon: '🏭', maxRank: 4,
-        desc: '+2 Extractores, +2 Hornos y +1 Ensambladora máxima por nivel.',
+        name: 'Brigadas de Obra',
+        icon: '🏗️', maxRank: 4,
+        desc: '+15% de velocidad de construcción de los operadores por nivel.',
         costMoney: 1300, costItems: { iron_plate: 100, brick: 60 },
         prereq: null,
-        effects: { limits: { miner: 2, smelter: 2, assembler: 1 } }
+        effects: { passive: 'buildSpeed', val: 0.15 }
       },
       {
         id: 'upg_grid_cap', tab: 'upgrades',
         name: 'Tendido Eléctrico Extendido',
         icon: '🗼', maxRank: 4,
-        desc: '+6 Postes Eléctricos, +1 Generador Térmico y +20% potencia máxima por nivel.',
+        desc: '+20% de potencia máxima de los generadores por nivel.',
         costMoney: 1100, costItems: { copper_plate: 80 },
         prereq: null,
-        effects: { limits: { pole: 6, generator: 1 }, passive: 'generatorCap', val: 0.20 }
+        effects: { passive: 'generatorCap', val: 0.20 }
       },
       {
         id: 'upg_power_saving', tab: 'upgrades',
@@ -966,12 +982,14 @@
 
     const DEV_PASSWORD = 'Miloberto01';
     const devState = { unlocked: false, creative: false };
-    let operatorMode = false;
+    let buildMenuOpen = true;
+    let lastCreditsShown = null;
     let selectedOps = new Set();
     let opDrag = null;
     let selectedNode = null;
     let storageCapCache = null;
     let storageListCache = null;
+    let popCapCache = null;
     let wiringFrom = null;
     const toastCooldown = {};
 
@@ -1015,6 +1033,7 @@
       renderHotbar();
       updateControlsHUD();
       setGameSpeed(1);
+      setBuildMenu(true);
       updateHUD();
       setupInputs();
 
@@ -1242,7 +1261,7 @@
       GRID_COLS = 38;
       GRID_ROWS = 28;
       state = {
-        credits: 0,
+        credits: START_CREDITS,
         inventory: inventoryProxy,
         skills: {},
         marketStats: {},
@@ -1275,12 +1294,12 @@
       const mcx = Math.floor(GRID_COLS / 2);
       const mcy = Math.floor(GRID_ROWS / 2);
       for (let i = 0; i < OP_START_COUNT; i++) {
-        createOperator((mcx + 0.5 + (i - 1) * 0.55) * TILE_SIZE, (mcy + 2.3) * TILE_SIZE);
+        createOperator((mcx + 0.5 + (i - (OP_START_COUNT - 1) / 2) * 0.55) * TILE_SIZE, (mcy + 2.3) * TILE_SIZE);
       }
       invalidateCaps();
       wiringFrom = null;
       resetRuntimeSelections();
-      showToast('👷 Tienes 3 operadores. Pulsa O (o Tab) → selecciónalos → clic derecho en un yacimiento para minar.', 'info');
+      showToast('👷 Tienes 5 operadores (límite 10). Selecciónalos con clic izq. y haz clic derecho en un yacimiento para minar. Construye desde 🏗️ Construir.', 'info');
     }
 
     function shuffleArray(arr) {
@@ -1393,7 +1412,7 @@
     // ============================================================================
     // UTILIDADES DE ESTRUCTURAS (multi-casilla, mejoras individuales, bonificación de operadores)
     // ============================================================================
-    function invalidateCaps() { storageCapCache = null; storageListCache = null; }
+    function invalidateCaps() { storageCapCache = null; storageListCache = null; popCapCache = null; }
 
     function createBuildingObject(type, dir) {
       return {
@@ -1487,9 +1506,23 @@
       return OP_MINE_INTERVALS[r];
     }
 
-    function getRecruitCost() {
-      return Math.round(120 * Math.pow(1.22, Math.max(0, state.operators.length - OP_START_COUNT)));
+    // Población: límite = 10 + 5 por cada Barraca terminada
+    function getBarracksCompleted() {
+      let n = 0;
+      for (let y = 0; y < GRID_ROWS; y++) {
+        for (let x = 0; x < GRID_COLS; x++) {
+          const b = state.tiles[y][x].building;
+          if (b && b.type === 'barracks' && !b.constructing) n++;
+        }
+      }
+      return n;
     }
+    function getPopulationCap() {
+      if (popCapCache === null) popCapCache = POP_BASE_CAP + POP_PER_BARRACKS * getBarracksCompleted();
+      return popCapCache;
+    }
+    function getMainStorage() { return getStorageList().find(b => b.type === 'main_storage') || null; }
+    function getPendingRecruits() { const m = getMainStorage(); return m ? (m.recruitQueue || 0) : 0; }
 
     function getUpgradeCost(id, lvl) {
       const def = UPGRADE_DEFS[id];
@@ -1652,7 +1685,9 @@
       invalidateCaps();
       recalculatePowerGrid();
       spawnSparks(x, y, BUILDINGS[b.type].color);
+      spawnBurst((x + 0.5) * TILE_SIZE, (y + 0.5) * TILE_SIZE, '#fde047', 9);
       spawnRing((x + 0.5) * TILE_SIZE, (y + 0.5) * TILE_SIZE, '#34d399');
+      spawnFloatingText(x, y, '✔ Terminado', '#86efac');
       if (!isBeltBuilding(b)) showToast(`🏗️ ${BUILDINGS[b.type].name} terminado`, 'success', 1600);
       renderHotbar();
     }
@@ -1662,7 +1697,7 @@
       b.active = false;
       b.status = (b.workers || 0) > 0
         ? `En construcción ${pct}% (${b.workers} operador${b.workers > 1 ? 'es' : ''})`
-        : `En construcción ${pct}%: envía un operador (Modo Operador → clic der. en la obra)`;
+        : `En construcción ${pct}%: envía un operador (selecciona operadores y clic der. en la obra)`;
     }
 
     function pickDeliveryStorage(op) {
@@ -1794,8 +1829,9 @@
         } else if (o.kind === 'build') {
           const tb = state.tiles[o.ay][o.ax].building;
           op.status = 'building';
+          if (Math.random() < 0.10) spawnSparks(o.ax, o.ay, '#fbbf24');
           tb.workers = (tb.workers || 0) + 1;
-          tb.buildWork = (tb.buildWork || 0) + dt;
+          tb.buildWork = (tb.buildWork || 0) + dt * (1 + getPassiveBonus('buildSpeed'));
           if (tb.buildWork >= tb.buildTime) completeConstruction(tb, o.ax, o.ay);
         }
       }
@@ -1873,7 +1909,8 @@
       updateOperatorHUD();
     }
 
-    function handleOperatorLeftClick(gx, gy, pt) {
+    // Devuelve true si el clic fue para los operadores (selección / orden táctil)
+    function handleOperatorsClick(pt) {
       const hit = findOperatorAt(pt.worldX, pt.worldY);
       if (hit) {
         if (pt.additive) {
@@ -1881,15 +1918,19 @@
         } else {
           selectedOps = new Set([hit.id]);
         }
-      } else if (pt.isTouch && selectedOps.size > 0) {
-        issueOperatorOrder(pt);
-        return;
-      } else {
-        if (!pt.additive) selectedOps.clear();
-        const t = state.tiles[gy]?.[gx];
-        if (t && t.resource && t.amount > 0) showNodeInfo(gx, gy); else hideNodeInfo();
+        spawnRing(hit.x, hit.y, '#22d3ee');
+        updateOperatorHUD();
+        return true;
       }
-      updateOperatorHUD();
+      if (pt.isTouch && selectedOps.size > 0) {
+        issueOperatorOrder(pt);
+        return true;
+      }
+      if (!pt.additive && selectedOps.size > 0) {
+        selectedOps.clear();
+        updateOperatorHUD();
+      }
+      return false;
     }
 
     function issueOperatorOrder(pt) {
@@ -1962,22 +2003,33 @@
       updateOperatorHUD();
     }
 
-    function toggleOperatorMode() { setOperatorMode(!operatorMode); }
+    // Los operadores están siempre activos (sin cambio de modo) mientras la herramienta sea la Mano y no se esté cableando
+    function operatorsActive() { return selectedTool === 'hand' && !wiringFrom; }
 
-    function setOperatorMode(on) {
-      operatorMode = !!on;
-      if (operatorMode && wiringFrom) cancelWiring();
-      opDrag = null;
-      if (operatorMode) {
-        selectedTool = 'hand';
-        renderHotbar();
-        updateBuildTooltip();
-      } else {
-        selectedOps.clear();
+    // Submenú de construcción: forma parte del panel de Operadores
+    function toggleBuildMenu() { setBuildMenu(!buildMenuOpen); }
+
+    function setBuildMenu(open) {
+      buildMenuOpen = !!open;
+      const dock = document.getElementById('hud-bottom-dock');
+      if (dock) dock.classList.toggle('hidden', !buildMenuOpen);
+      if (!buildMenuOpen) {
+        if (wiringFrom) cancelWiring();
+        if (selectedTool !== 'hand') selectTool('hand');
       }
-      if (canvas) canvas.style.cursor = operatorMode ? 'cell' : 'crosshair';
+      const btn = document.getElementById('build-menu-btn');
+      if (btn) {
+        btn.textContent = buildMenuOpen ? '🏗️ Construir ▴' : '🏗️ Construir ▾';
+        btn.className = `px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${buildMenuOpen ? 'bg-amber-500/50 border-amber-300 text-white' : 'bg-amber-500/25 hover:bg-amber-500/45 border-amber-500/60 text-amber-200'}`;
+      }
       updateControlsHUD();
-      updateOperatorHUD();
+    }
+
+    function openMainStorageInspector() {
+      const m = getMainStorage();
+      if (!m) return;
+      hideNodeInfo();
+      openInspector(m.sx, m.sy);
     }
 
     function resetRuntimeSelections() {
@@ -1986,7 +2038,6 @@
       selectedNode = null;
       const card = document.getElementById('node-info-card');
       if (card) card.classList.add('hidden');
-      if (operatorMode) setOperatorMode(false);
     }
 
     function selectAllOperators() { selectedOps = new Set(state.operators.map(o => o.id)); updateOperatorHUD(); }
@@ -1999,13 +2050,14 @@
 
     function updateOperatorHUD() {
       const total = state.operators.length;
+      const cap = getPopulationCap();
       const free = state.operators.filter(o => !o.assigned && !o.order).length;
       const lab = document.getElementById('ui-operators');
-      if (lab) lab.textContent = `${free} libres / ${total}`;
-      const btn = document.getElementById('op-badge-btn');
-      if (btn) {
-        btn.classList.toggle('ring-2', operatorMode);
-        btn.classList.toggle('ring-cyan-400', operatorMode);
+      if (lab) {
+        const txt = `${total}/${cap} · ${free} libres`;
+        if (lab.textContent !== txt) lab.textContent = txt;
+        lab.classList.toggle('text-red-400', total >= cap);
+        lab.classList.toggle('text-cyan-300', total < cap);
       }
       renderOperatorPanel();
     }
@@ -2013,8 +2065,6 @@
     function renderOperatorPanel() {
       const panel = document.getElementById('operator-panel');
       if (!panel) return;
-      if (!operatorMode) { panel.classList.add('hidden'); return; }
-      panel.classList.remove('hidden');
       let idle = 0, moving = 0, mining = 0, assigned = 0;
       for (const op of state.operators) {
         if (op.assigned) assigned++;
@@ -2023,7 +2073,7 @@
         else moving++;
       }
       setHTML(document.getElementById('op-panel-summary'),
-        `Total <strong class="text-white">${state.operators.length}</strong>/${MAX_OPERATORS} · Libres <strong class="text-white">${idle}</strong> · En ruta <strong class="text-sky-300">${moving}</strong> · Minando <strong class="text-amber-300">${mining}</strong> · Asignados <strong class="text-emerald-300">${assigned}</strong><br>` +
+        `Población <strong class="${state.operators.length >= getPopulationCap() ? 'text-red-400' : 'text-white'}">${state.operators.length}/${getPopulationCap()}</strong> · Libres <strong class="text-white">${idle}</strong> · En ruta <strong class="text-sky-300">${moving}</strong> · Minando <strong class="text-amber-300">${mining}</strong> · Asignados <strong class="text-emerald-300">${assigned}</strong><br>` +
         `Minería manual: <strong class="text-amber-300">1 ud / ${getOperatorMineInterval()} s</strong> · Seleccionados: <strong class="text-cyan-300">${selectedOps.size}</strong>`);
       let rows = '';
       for (const op of state.operators) {
@@ -2154,7 +2204,7 @@
 
     // ----- Banco
     function getBankRate(b) { return BANK_BASE_RATE + BANK_RATE_PER_LEVEL * getUpg(b, 'interest'); }
-    function getBankMaxDeposit(b) { return Math.round(BANK_MAX_DEPOSIT * getOpMult(b)); }
+    function getBankMaxDeposit(b) { return Math.round(BANK_MAX_DEPOSIT * (1 + getUpg(b, 'interest')) * getOpMult(b)); }
 
     function payBankInterest(b, x, y) {
       const dep = b.deposit || 0;
@@ -2219,18 +2269,45 @@
         (running ? ' · <strong class="text-emerald-300">OPERATIVO</strong>' : ' · <strong class="text-red-300">DETENIDO</strong>'));
     }
 
-    function startRecruit() {
-      const b = getSelectedBuilding();
-      if (!b || b.type !== 'recruiter' || b.recruiting) return;
-      if (state.operators.length >= MAX_OPERATORS) { showToast(`Límite de ${MAX_OPERATORS} operadores alcanzado`, 'error'); return; }
-      const cost = getRecruitCost();
-      if (state.credits < cost) { showToast(`Necesitas $${cost.toLocaleString()} para reclutar`, 'error'); return; }
+    // Generación de operadores desde el Almacén Principal (solo dinero, 30 créditos c/u)
+    function recruitOperators(n = 1) {
+      const main = getMainStorage();
+      if (!main) return;
+      const pending = main.recruitQueue || 0;
+      const room = getPopulationCap() - state.operators.length - pending;
+      if (room < 1) { showToast(`Población al máximo (${state.operators.length}/${getPopulationCap()}). Construye Barracas (+${POP_PER_BARRACKS})`, 'error'); return; }
+      n = Math.min(n, room, OP_QUEUE_MAX - pending);
+      if (n < 1) { showToast('La cola de generación está llena', 'info'); return; }
+      const cost = OP_COST * n;
+      if (state.credits < cost) { showToast(`Necesitas $${cost.toLocaleString()} para generar ${n} operador(es)`, 'error'); return; }
       state.credits -= cost;
-      b.recruiting = true;
-      b.progress = 0;
-      showToast(`🪖 Reclutando operador (-$${cost.toLocaleString()})`, 'info');
+      main.recruitQueue = pending + n;
+      showToast(`🪖 Generando ${n} operador(es) (-$${cost})`, 'info');
       updateHUD();
       refreshInspector();
+    }
+    function startRecruit() { recruitOperators(1); }
+
+    function spawnOperatorFromMain(main, x, y) {
+      const op = createOperator((x + 0.5 + (Math.random() - 0.5) * 2.4) * TILE_SIZE, (y + 2.1) * TILE_SIZE);
+      spawnRing(op.x, op.y, '#22d3ee');
+      spawnBurst(op.x, op.y, '#22d3ee', 10);
+      state.particles.push({ type: 'text', x: op.x, y: op.y - 8, vy: -28, alpha: 1.4, text: `+1 👷 (${state.operators.length}/${getPopulationCap()})`, color: '#67e8f9' });
+      popPulse();
+      return op;
+    }
+
+    function tickOperatorSpawn(b, x, y, dt, opMult) {
+      if (!((b.recruitQueue || 0) > 0)) { b.recruitProgress = 0; b.recruitWaiting = false; return; }
+      if (state.operators.length >= getPopulationCap() || state.operators.length >= MAX_OPERATORS) { b.recruitWaiting = true; return; }
+      b.recruitWaiting = false;
+      b.recruitProgress = (b.recruitProgress || 0) + (dt / OP_SPAWN_TIME) * (1 + 0.20 * getUpg(b, 'recruit_speed')) * opMult;
+      if (b.recruitProgress >= 1) {
+        b.recruitProgress -= 1;
+        b.recruitQueue -= 1;
+        spawnOperatorFromMain(b, x, y);
+        updateHUD();
+      }
     }
 
     function renderInspectorOperators(b, cfg) {
@@ -2263,17 +2340,37 @@
 
     function renderInspectorRecruit(b) {
       const box = document.getElementById('insp-recruit-box');
-      if (b.type !== 'recruiter') { box.classList.add('hidden'); return; }
+      if (b.type !== 'main_storage' && b.type !== 'barracks') { box.classList.add('hidden'); return; }
       box.classList.remove('hidden');
-      const cost = getRecruitCost();
-      const total = state.operators.length;
-      const can = !b.recruiting && state.credits >= cost && total < MAX_OPERATORS;
+      const pop = state.operators.length, cap = getPopulationCap();
+      const popColor = pop >= cap ? 'text-red-400' : 'text-cyan-300';
+      if (b.type === 'barracks') {
+        const bc = getBuildingCost('barracks');
+        setHTML(box, `
+          <div class="flex justify-between"><span class="text-slate-400">Alojamiento que aporta:</span><strong class="text-emerald-300 font-mono">+${POP_PER_BARRACKS} operadores</strong></div>
+          <div class="flex justify-between"><span class="text-slate-400">Barracas terminadas:</span><strong class="text-white font-mono">${getBarracksCompleted()}</strong></div>
+          <div class="flex justify-between"><span class="text-slate-400">Población actual / máxima:</span><strong class="${popColor} font-mono">${pop} / ${cap}</strong></div>
+          <div class="flex justify-between"><span class="text-slate-400">Próxima Barraca:</span><strong class="text-amber-300 font-mono">$${bc.cost.toLocaleString()} ${formatMatCost(bc.matCost, true)}</strong></div>
+          ${pop > cap ? '<div class="text-red-300 font-semibold">⚠ Sobrepoblación: no se pueden generar más operadores hasta tener alojamiento.</div>' : ''}`);
+        return;
+      }
+      const pending = b.recruitQueue || 0;
+      const room = cap - pop - pending;
+      const afford1 = state.credits >= OP_COST;
+      const can1 = room >= 1 && pending < OP_QUEUE_MAX && afford1;
+      const nMax = Math.max(0, Math.min(room, OP_QUEUE_MAX - pending));
+      const canMax = nMax >= 2 && state.credits >= OP_COST * nMax;
       setHTML(box, `
-        <div class="flex justify-between"><span class="text-slate-400">Operadores totales:</span><strong class="text-cyan-300 font-mono">${total} / ${MAX_OPERATORS}</strong></div>
+        <div class="flex justify-between"><span class="text-slate-400">Población actual / máxima:</span><strong class="${popColor} font-mono">${pop} / ${cap}</strong></div>
+        <div class="flex justify-between"><span class="text-slate-400">En cola de generación:</span><strong class="text-white font-mono">${pending}${b.recruitWaiting ? ' (sin alojamiento)' : ''}</strong></div>
         <div class="flex items-center justify-between gap-2">
-          <span class="text-slate-300">Coste: <strong class="${state.credits >= cost ? 'text-amber-300' : 'text-red-400'} font-mono">$${cost.toLocaleString()}</strong> <span class="text-slate-500">(solo dinero)</span></span>
-          <button onclick="startRecruit()" ${can ? '' : 'disabled'} class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${can ? 'bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">${b.recruiting ? 'Formando…' : '🪖 Reclutar operador'}</button>
-        </div>`);
+          <span class="text-slate-300">Coste: <strong class="${afford1 ? 'text-amber-300' : 'text-red-400'} font-mono">$${OP_COST}</strong> <span class="text-slate-500">por operador (solo dinero)</span></span>
+          <span class="flex gap-1">
+            <button onclick="recruitOperators(1)" ${can1 ? '' : 'disabled'} class="px-2 py-1 rounded-lg text-[11px] font-bold ${can1 ? 'bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">🪖 Generar</button>
+            <button onclick="recruitOperators(${nMax})" ${canMax ? '' : 'disabled'} class="px-2 py-1 rounded-lg text-[11px] font-bold ${canMax ? 'bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">×${Math.max(nMax, 2)}</button>
+          </span>
+        </div>
+        <div class="text-slate-500">Cada Barraca suma +${POP_PER_BARRACKS} al límite (base ${POP_BASE_CAP}). Generar tarda ${OP_SPAWN_TIME} s.</div>`);
     }
 
     function renderInspectorUpgrades(b) {
@@ -2336,18 +2433,13 @@
       return getSkillRank(cfg.reqSkill) > 0;
     }
 
+    // Sin límites de construcción: solo el Banco (máx. 2 por partida, también en modo creativo)
     function getBuildingMaxLimit(bId) {
       const cfg = BUILDINGS[bId];
       if (!cfg) return 0;
-      if (devState.creative) return Infinity;
-      let limit = cfg.baseLimit || 0;
-      for (const s of SKILL_TREE) {
-        const rank = getSkillRank(s.id);
-        if (rank > 0 && s.effects && s.effects.limits && s.effects.limits[bId]) {
-          limit += s.effects.limits[bId] * rank;
-        }
-      }
-      return limit;
+      if (bId === 'bank') return BANK_LIMIT;
+      if (cfg.unique) return 0;
+      return Infinity;
     }
 
     function getBuildingCount(bId) {
@@ -2486,7 +2578,6 @@
       if (wiringFrom) { cancelWiring(); return; }
       const b = getSelectedBuilding();
       if (!b || !isGridNode(b) || b.constructing) return;
-      if (operatorMode) setOperatorMode(false);
       wiringFrom = { x: selectedBuildingPos.x, y: selectedBuildingPos.y };
       updateControlsHUD();
       showToast(`🔌 Haz clic en un equipo dentro del alcance (${WIRE_COST_QTY} ${ITEMS[WIRE_COST_ITEM].name} por cable). Clic der. o Esc para salir.`, 'info');
@@ -2756,7 +2847,7 @@
       const machineSpeedBonus = 1 + getPassiveBonus('machineSpeed');
       const doubleYieldChance = getPassiveBonus('doubleYield');
       const precisionBonus = getPassiveBonus('miningPrecision');
-      const beltGlobalBonus = 1 + getSkillRank('unlock_fast_belt') * 0.1;
+      const beltGlobalBonus = 1 + getSkillRank('unlock_fast_belt') * 0.1 + getPassiveBonus('beltSpeed');
 
       let disconnectedCount = 0;
       let brownoutCount = 0;
@@ -2931,6 +3022,7 @@
               : (b.type === 'main_storage'
                 ? 'Almacén Principal operativo'
                 : (powered ? 'Recibiendo y despachando' : 'Recibiendo (sin energía: no despacha)'));
+            if (b.type === 'main_storage') tickOperatorSpawn(b, x, y, dt, opMult);
             if (powered) {
               storageOutput(x, y, b, dt, beltGlobalBonus * (1 + 0.25 * getUpg(b, 'throughput')) * opMult);
             }
@@ -2959,24 +3051,6 @@
             if (b.interestTimer >= BANK_CYCLE) {
               b.interestTimer -= BANK_CYCLE;
               payBankInterest(b, x, y);
-            }
-          } else if (b.type === 'recruiter') {
-            if (b.recruiting) {
-              b.active = true;
-              b.status = `Formando operador (${Math.round((b.progress || 0) * 100)}%)`;
-              b.progress += (dt / RECRUIT_BASE_TIME) * (1 + 0.20 * getUpg(b, 'recruit_speed')) * opMult * b.powerEff;
-              if (b.progress >= 1) {
-                b.progress = 0;
-                b.recruiting = false;
-                if (state.operators.length < MAX_OPERATORS) {
-                  const op = createOperator((x + 0.5) * TILE_SIZE, (y + 1.1) * TILE_SIZE);
-                  spawnRing(op.x, op.y, '#22d3ee');
-                  showToast(`🪖 Nuevo operador #${op.id} reclutado`, 'success');
-                }
-              }
-            } else {
-              b.active = false;
-              b.status = 'Listo para reclutar';
             }
           }
         }
@@ -4024,7 +4098,7 @@
         ctx.fill();
       }
 
-      if (b.progress > 0 && ['miner', 'adv_miner', 'smelter', 'assembler', 'recruiter', 'bank'].includes(b.type)) {
+      if (b.progress > 0 && ['miner', 'adv_miner', 'smelter', 'assembler', 'bank'].includes(b.type)) {
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(px + 7, py + TILE_SIZE - 9, TILE_SIZE - 14, 4);
         ctx.fillStyle = '#10b981';
@@ -4186,11 +4260,14 @@
         }
 
         ctx.save();
-        ctx.translate(op.x, op.y);
+        const bob = (!op.assigned && !op.order) ? Math.sin(animTick * 3 + op.id) * 0.9 : 0; // respiración sutil de los operadores libres
+        ctx.translate(op.x, op.y + bob);
         if (sel) {
+          ctx.globalAlpha = 0.65 + 0.35 * Math.sin(animTick * 6);
           ctx.strokeStyle = '#22d3ee';
           ctx.lineWidth = 1.6;
           ctx.strokeRect(-s2 / 2 - 2.5, -s2 / 2 - 2.5, s2 + 5, s2 + 5);
+          ctx.globalAlpha = 1;
         }
         ctx.fillStyle = op.assigned ? '#34d399' : (op.status === 'mining' ? '#fbbf24' : (op.status === 'waiting' ? '#fb923c' : '#f8fafc'));
         ctx.strokeStyle = '#0f172a';
@@ -4263,6 +4340,23 @@
           color
         });
       }
+    }
+
+    // Ráfaga de partículas en coordenadas de mundo (px)
+    function spawnBurst(px, py, color, n = 8) {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const v = 30 + Math.random() * 55;
+        state.particles.push({ type: 'spark', x: px, y: py, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: 2 + Math.random() * 1.6, alpha: 1, color });
+      }
+    }
+
+    function popPulse() {
+      const el = document.getElementById('op-badge-btn');
+      if (!el) return;
+      el.classList.remove('pop-anim');
+      void el.offsetWidth;
+      el.classList.add('pop-anim');
     }
 
     function spawnFloatingText(gx, gy, text, color) {
@@ -4341,8 +4435,8 @@
         if (e.button === 1 || (e.button === 0 && e.shiftKey) || (e.pointerType === 'touch' && selectedTool === 'hand')) {
           isPanning = true;
           dragStart = { x: pt.cx - camera.x, y: pt.cy - camera.y };
-        } else if (operatorMode && e.button === 0 && e.pointerType !== 'touch') {
-          // Modo Operador: posible cuadro de selección
+        } else if (operatorsActive() && e.button === 0 && e.pointerType !== 'touch') {
+          // Selección de operadores: posible cuadro de selección
           opDrag = { sx: e.clientX, sy: e.clientY, x0: pt.worldX, y0: pt.worldY, x1: pt.worldX, y1: pt.worldY, moved: false };
         }
       });
@@ -4480,9 +4574,9 @@
 
         if (isPauseMenuOpen) return;
 
-        if (key === kb.operatorMode || key === 'tab') {
+        if (key === kb.buildMenu || key === 'tab') {
           e.preventDefault();
-          toggleOperatorMode();
+          toggleBuildMenu();
         } else if (key === kb.hand) {
           selectTool('hand');
         } else if (key === kb.rotate) {
@@ -4508,23 +4602,17 @@
       const kb = state.keybinds || DEFAULT_KEYBINDS;
       const list = document.getElementById('controls-hud-list');
       if (!list) return;
-      const opLines = operatorMode
-        ? `<div class="text-cyan-200">Clic izq.: seleccionar · arrastrar = área</div>
-           <div class="text-cyan-200">Clic der.: mover / minar / construir / entregar</div>
-           <div class="text-cyan-200">Ctrl+clic: añadir a selección</div>`
-        : '';
       list.innerHTML = `
         ${devState.creative ? '<div class="text-fuchsia-300 font-bold">🛠️ MODO CREATIVO ACTIVO</div>' : ''}
-        <div class="${operatorMode ? 'text-cyan-300 font-bold' : ''}"><span class="text-cyan-300">[${formatKeyLabel(kb.operatorMode)} / TAB]</span> Modo Operador ${operatorMode ? '(ACTIVO)' : ''}</div>
-        ${opLines}
+        <div><span class="text-cyan-300">[${formatKeyLabel(kb.buildMenu)} / TAB]</span> Submenú 🏗️ Construir ${buildMenuOpen ? '(abierto)' : ''}</div>
+        <div class="text-cyan-200">Clic izq.: seleccionar operador · arrastrar = área</div>
+        <div class="text-cyan-200">Clic der.: mover / minar / construir / entregar</div>
         ${wiringFrom ? '<div class="text-sky-300 font-bold">🔌 Modo cableado: clic en equipo · clic der./Esc salir</div>' : ''}
         <div><span class="text-amber-300">[${formatKeyLabel(kb.hand)}]</span> Mano</div>
         <div><span class="text-amber-300">[${formatKeyLabel(kb.rotate)}]</span> Rotar</div>
         <div><span class="text-amber-300">[${formatKeyLabel(kb.pauseMenu)}]</span> Pausa</div>
         <div><span class="text-sky-300">[Scroll / Táctil]</span> Mover</div>
       `;
-      const key = document.getElementById('ui-op-mode-key');
-      if (key) key.textContent = `[${formatKeyLabel(kb.operatorMode)} / Tab]`;
     }
 
     function rotateAction() {
@@ -4540,10 +4628,7 @@
     function handleLeftClick(gx, gy, pt) {
       const tile = state.tiles[gy][gx];
 
-      if (operatorMode) {
-        handleOperatorLeftClick(gx, gy, pt || { worldX: (gx + 0.5) * TILE_SIZE, worldY: (gy + 0.5) * TILE_SIZE });
-        return;
-      }
+      if (operatorsActive() && pt && handleOperatorsClick(pt)) return;
 
       if (wiringFrom) {
         handleWiringClick(gx, gy);
@@ -4567,26 +4652,38 @@
     }
 
     function handleRightClick(gx, gy, pt) {
-      if (operatorMode) {
-        issueOperatorOrder(pt || { gx, gy, worldX: (gx + 0.5) * TILE_SIZE, worldY: (gy + 0.5) * TILE_SIZE });
-        return;
-      }
       if (wiringFrom) {
         cancelWiring();
         return;
       }
       if (selectedTool && selectedTool !== 'hand') {
         selectTool('hand');
+        return;
+      }
+      // Con la Mano: si hay operadores seleccionados, clic derecho = orden (mover / minar / construir / entregar / asignar)
+      if (selectedOps.size > 0) {
+        issueOperatorOrder(pt || { gx, gy, worldX: (gx + 0.5) * TILE_SIZE, worldY: (gy + 0.5) * TILE_SIZE });
       }
       // El desmantelado ya NO se hace con clic derecho: solo desde el botón del menú del edificio
+    }
+
+    // Coste actual de construir: las Barracas escalan un 30% por cada una ya construida/en obra
+    function getBuildingCost(bId) {
+      const cfg = BUILDINGS[bId];
+      let mult = 1;
+      if (bId === 'barracks') mult = Math.pow(BARRACKS_COST_GROWTH, getBuildingCount('barracks'));
+      const matCost = {};
+      for (const [k, q] of Object.entries(cfg.matCost || {})) matCost[k] = Math.max(1, Math.round(q * mult));
+      return { cost: Math.round(cfg.cost * mult), matCost };
     }
 
     function canAffordBuilding(bId) {
       const cfg = BUILDINGS[bId];
       if (!cfg) return false;
       if (devState.creative) return true;
-      if (state.credits < cfg.cost) return false;
-      for (const [mat, qty] of Object.entries(cfg.matCost || {})) {
+      const bc = getBuildingCost(bId);
+      if (state.credits < bc.cost) return false;
+      for (const [mat, qty] of Object.entries(bc.matCost)) {
         if ((state.inventory[mat] || 0) < qty) return false;
       }
       return true;
@@ -4617,7 +4714,7 @@
       const currentCount = getBuildingCount(selectedTool);
       const maxLimit = getBuildingMaxLimit(selectedTool);
       if (currentCount >= maxLimit) {
-        if (!silent) showToast(`Límite alcanzado (${currentCount}/${maxLimit}). Amplía cupo en Habilidades`, 'error');
+        if (!silent) showToast(`Límite alcanzado (${currentCount}/${maxLimit}): solo se permiten ${maxLimit} ${cfg.name}s por partida`, 'error');
         return;
       }
 
@@ -4628,26 +4725,30 @@
       }
 
       if (!canAffordBuilding(selectedTool)) {
-        if (!silent) showToast(`Falta capital ($${cfg.cost}) o materiales (${formatMatCost(cfg.matCost, true)})`, 'error');
+        if (!silent) { const fc = getBuildingCost(selectedTool); showToast(`Falta capital ($${fc.cost}) o materiales (${formatMatCost(fc.matCost, true)})`, 'error'); }
         return;
       }
 
+      const paidCost = devState.creative ? { cost: 0, matCost: {} } : getBuildingCost(selectedTool);
       if (!devState.creative) {
-        state.credits -= cfg.cost;
-        for (const [mat, qty] of Object.entries(cfg.matCost || {})) {
+        state.credits -= paidCost.cost;
+        for (const [mat, qty] of Object.entries(paidCost.matCost)) {
           state.inventory[mat] -= qty;
           if (state.inventory[mat] <= 0) delete state.inventory[mat];
         }
       }
 
       tile.building = createBuildingObject(selectedTool, buildDir);
+      tile.building.paid = paidCost; // lo realmente pagado (para reembolsos)
+      spawnRing((gx + 0.5) * TILE_SIZE, (gy + 0.5) * TILE_SIZE, '#fbbf24');
+      spawnBurst((gx + 0.5) * TILE_SIZE, (gy + 0.5) * TILE_SIZE, '#fbbf24', 5);
       // Las estructuras se construyen con operadores: no operan hasta completarse (el modo creativo es instantáneo)
       if (!devState.creative && (cfg.buildTime || 0) > 0) {
         tile.building.constructing = true;
         tile.building.buildWork = 0;
         tile.building.buildTime = cfg.buildTime * BUILD_TIME_MULT;
-        tile.building.status = 'En construcción: envía un operador (Modo Operador → clic der. en la obra)';
-        notifyOnce('site-hint', '🏗️ Obra creada: pulsa O, selecciona operadores y haz clic derecho sobre la obra para que la construyan', 'info', 12000);
+        tile.building.status = 'En construcción: envía un operador (selecciona operadores y clic der. en la obra)';
+        notifyOnce('site-hint', '🏗️ Obra creada: selecciona operadores y haz clic derecho sobre la obra para que la construyan', 'info', 12000);
       }
       invalidateCaps();
 
@@ -4684,10 +4785,11 @@
       }
       const wasSite = !!tile.building.constructing;
       const refundRate = wasSite ? 1 : getCurrentDemolishRefundRate();
-      const refundMoney = devState.creative ? 0 : Math.floor(cfg.cost * refundRate);
+      const paidInfo = tile.building.paid || { cost: cfg.cost, matCost: cfg.matCost || {} };
+      const refundMoney = devState.creative ? 0 : Math.floor(paidInfo.cost * refundRate);
 
       state.credits += refundMoney;
-      for (const [mat, qty] of Object.entries(cfg.matCost || {})) {
+      for (const [mat, qty] of Object.entries(paidInfo.matCost || {})) {
         const refMat = Math.floor(qty * refundRate);
         if (refMat > 0 && !devState.creative) addToGlobalInventory(mat, refMat);
       }
@@ -4757,8 +4859,9 @@
           ? `Generación: +${getEffectiveGeneratorCapacity(cfg.id)} kW`
           : (cfg.power < 0 ? `Consumo: -${getEffectivePowerConsumption(cfg.id)} kW` : (cfg.supplyRadius ? `Radio: ${cfg.supplyRadius} celdas` : 'Logística'));
         document.getElementById('dbt-desc').textContent = cfg.desc;
-        const matTxt = formatMatCost(cfg.matCost, true);
-        document.getElementById('dbt-cost').innerHTML = `Coste: <span class="text-amber-400 font-bold">$${cfg.cost}</span>${matTxt ? ' + ' + matTxt : ' (solo dinero)'}<br>Construcción: <span class="text-cyan-300 font-bold">${(cfg.buildTime * BUILD_TIME_MULT).toFixed(1)} s</span> (1 operador)`;
+        const dcost = getBuildingCost(cfg.id);
+        const matTxt = formatMatCost(dcost.matCost, true);
+        document.getElementById('dbt-cost').innerHTML = `Coste: <span class="text-amber-400 font-bold">$${dcost.cost}</span>${matTxt ? ' + ' + matTxt : ' (solo dinero)'}<br>Construcción: <span class="text-cyan-300 font-bold">${(cfg.buildTime * BUILD_TIME_MULT).toFixed(1)} s</span> (1 operador)`;
 
         tip.classList.remove('hidden');
         const s = state.uiScale || 1;
@@ -4802,6 +4905,7 @@
         const isActive = selectedTool === b.id;
         const affordable = canAffordBuilding(b.id);
         const limitColor = count >= maxLim ? 'text-red-400' : 'text-slate-300';
+        const bc = getBuildingCost(b.id);
 
         html += `
           <button onclick="selectTool('${b.id}')"
@@ -4814,9 +4918,9 @@
               <span class="text-[9px] sm:text-[10px] font-semibold text-slate-100 truncate max-w-[56px] sm:max-w-[66px]">${b.short}</span>
             </div>
             <div class="text-[8px] sm:text-[9px] font-mono text-amber-300 mt-0.5 truncate max-w-[78px] sm:max-w-[88px]">
-              $${b.cost} ${formatMatCost(b.matCost, true)}
+              $${bc.cost} ${formatMatCost(bc.matCost, true)}
             </div>
-            <div class="text-[8px] sm:text-[9px] font-mono ${limitColor} font-bold">${count}/${maxLim === Infinity ? '∞' : maxLim}</div>
+            <div class="text-[8px] sm:text-[9px] font-mono ${limitColor} font-bold">${count}${maxLim === Infinity ? '' : '/' + maxLim}</div>
           </button>
         `;
       }
@@ -4835,7 +4939,6 @@
     function selectTool(toolId) {
       if (wiringFrom) { wiringFrom = null; updateControlsHUD(); }
       selectedTool = toolId || 'hand';
-      if (selectedTool !== 'hand' && operatorMode) setOperatorMode(false);
       if (selectedTool !== 'hand') closeInspector();
       renderHotbar();
       updateBuildTooltip();
@@ -4863,7 +4966,15 @@
     }
 
     function updateHUD(disconnectedCount = 0, brownoutCount = 0) {
-      document.getElementById('ui-credits').textContent = state.credits.toLocaleString();
+      const creditsEl = document.getElementById('ui-credits');
+      creditsEl.textContent = state.credits.toLocaleString();
+      const creditsNow = Math.floor(state.credits);
+      if (lastCreditsShown !== null && creditsNow !== lastCreditsShown) {
+        creditsEl.classList.remove('flash-up', 'flash-down');
+        void creditsEl.offsetWidth;
+        creditsEl.classList.add(creditsNow > lastCreditsShown ? 'flash-up' : 'flash-down');
+      }
+      lastCreditsShown = creditsNow;
 
       let totalGen = 0;
       let totalCapMax = 0;
@@ -5111,7 +5222,7 @@
       document.getElementById('insp-progress-bar').style.width = `${pct}%`;
       document.getElementById('insp-recipe-label').textContent = 'Construcción';
       setHTML(document.getElementById('insp-inventory'),
-        `<div class="text-slate-300">Nadie construye solo: entra en Modo Operador (O), selecciona los operadores que quieras (libres ahora: <strong class="text-cyan-300">${free}</strong>) y haz clic derecho sobre esta obra.</div>`);
+        `<div class="text-slate-300">Nadie construye solo: selecciona los operadores que quieras (libres ahora: <strong class="text-cyan-300">${free}</strong>) y haz clic derecho sobre esta obra.</div>`);
     }
 
     function refreshInspector() {
@@ -5193,12 +5304,12 @@
       renderInspectorWire(b);
 
       const progWrap = document.getElementById('insp-progress-wrap');
-      if (['miner', 'adv_miner', 'smelter', 'assembler'].includes(b.type) || (b.type === 'recruiter' && b.recruiting) || b.type === 'bank') {
+      if (['miner', 'adv_miner', 'smelter', 'assembler'].includes(b.type) || (b.type === 'main_storage' && (b.recruitQueue || 0) > 0) || b.type === 'bank') {
         progWrap.classList.remove('hidden');
-        const pct = Math.min(100, Math.round((b.progress || 0) * 100));
+        const pct = Math.min(100, Math.round(((b.type === 'main_storage' ? b.recruitProgress : b.progress) || 0) * 100));
         document.getElementById('insp-progress-pct').textContent = `${pct}%`;
         document.getElementById('insp-progress-bar').style.width = `${pct}%`;
-        document.getElementById('insp-recipe-label').textContent = b.type === 'recruiter' ? 'Formación de operador' : (b.type === 'bank' ? 'Ciclo de interés (60 s)' : 'Procesando...');
+        document.getElementById('insp-recipe-label').textContent = b.type === 'main_storage' ? `Generando operador (${b.recruitQueue || 0} en cola)` : (b.type === 'bank' ? 'Ciclo de interés (60 s)' : 'Procesando...');
       } else {
         progWrap.classList.add('hidden');
       }
@@ -5387,7 +5498,7 @@
       updateOperatorHUD();
       updateHUD();
       renderModalContent();
-      showToast(added ? `👷 +${added} operador(es)` : `Límite de ${MAX_OPERATORS} operadores`, added ? 'success' : 'error');
+      showToast(added ? `👷 +${added} operador(es) (menú de pruebas: ignora el límite de población)` : `Límite técnico de ${MAX_OPERATORS} operadores`, added ? 'success' : 'error');
     }
 
     function renderSecretContent() {
@@ -5463,7 +5574,7 @@
           </div>
 
           <div class="rounded-xl border border-cyan-500/40 bg-cyan-950/10 p-3 flex items-center justify-between gap-2">
-            <div class="font-bold text-sm text-white">👷 Operadores <span class="font-mono text-cyan-300">(${state.operators.length}/${MAX_OPERATORS})</span></div>
+            <div class="font-bold text-sm text-white">👷 Operadores <span class="font-mono text-cyan-300">(${state.operators.length}/${getPopulationCap()})</span></div>
             <span class="flex gap-1.5">
               <button onclick="devAddOperators(1)" class="px-2 py-1 rounded-lg bg-cyan-700/40 hover:bg-cyan-700/60 text-cyan-100 text-[11px] font-bold cursor-pointer">+1</button>
               <button onclick="devAddOperators(5)" class="px-2 py-1 rounded-lg bg-cyan-700/40 hover:bg-cyan-700/60 text-cyan-100 text-[11px] font-bold cursor-pointer">+5</button>
@@ -6076,7 +6187,7 @@
 
     function buildSavePayload() {
       return {
-        version: 9,
+        version: 10,
         savedAt: Date.now(),
         gridCols: GRID_COLS,
         gridRows: GRID_ROWS,
@@ -6117,6 +6228,10 @@
       state.stats = data.stats || { totalEarned: 0, totalSpentMarket: 0, itemsProduced: 0, itemsSold: 0 };
       state.tiles = data.tiles;
       relinkMultiTileBuildings();
+      // Migración: el Centro de Reclutamiento pasó a ser Barracas (alojamiento, sin reclutar)
+      for (const row of state.tiles) for (const t of row) {
+        if (t.building && t.building.type === 'recruiter') { t.building.type = 'barracks'; delete t.building.recruiting; t.building.progress = 0; }
+      }
       // Migración: la Banda Filtro fue sustituida por la Banda Distribuidora
       for (const row of state.tiles) for (const t of row) {
         if (t.building && t.building.type === 'filter_belt') { t.building.type = 'splitter'; t.building.filter = null; t.building.rr = 0; }
@@ -6263,7 +6378,7 @@
         <div class="text-center py-6 space-y-4">
           <div class="text-4xl">⚠️</div>
           <h3 class="font-industrial font-bold text-lg text-white">¿Reiniciar la fábrica y comenzar una nueva partida?</h3>
-          <p class="text-xs text-slate-400 max-w-md mx-auto">Empezarás con $0, 0 recursos, el Almacén Principal (3x3, 200 uds) y 3 operadores. La resolución, el escalado y las teclas personalizadas se conservarán.</p>
+          <p class="text-xs text-slate-400 max-w-md mx-auto">Empezarás con $60, 0 recursos, el Almacén Principal (3x3, 200 uds) y 5 operadores (límite de población 10). La resolución, el escalado y las teclas personalizadas se conservarán.</p>
           <div class="flex justify-center gap-3 pt-2">
             <button onclick="openPauseMenu()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 cursor-pointer">Volver</button>
             <button onclick="executeReset()" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white cursor-pointer">Sí, Reiniciar Partida</button>
