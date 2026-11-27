@@ -118,6 +118,20 @@
   .flash-down { animation: flashDown 0.7s ease-out; display: inline-block; }
   @keyframes slideUpIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
   #operator-panel, #hud-bottom-dock { animation: slideUpIn 0.25s ease-out; }
+  /* ===== Menú principal ===== */
+  .menu-bg {
+    background:
+      radial-gradient(ellipse at 20% 15%, rgba(245, 158, 11, 0.16), transparent 55%),
+      radial-gradient(ellipse at 85% 85%, rgba(56, 189, 248, 0.14), transparent 55%),
+      linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px) 0 0 / 48px 48px,
+      linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px) 0 0 / 48px 48px,
+      #0b1120;
+    animation: menuDrift 28s linear infinite;
+  }
+  @keyframes menuDrift { from { background-position: 0 0, 0 0, 0 0, 0 0, 0 0; } to { background-position: 0 0, 0 0, 48px 48px, 48px 48px, 0 0; } }
+  .menu-btn { transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease; }
+  .menu-btn:hover:not(:disabled) { transform: translateY(-2px); }
+  body.reduce-anim *, body.reduce-anim *::before, body.reduce-anim *::after { animation: none !important; transition: none !important; }
   </style>
 </head>
 <body class="w-screen h-screen relative overflow-hidden">
@@ -443,11 +457,21 @@
     </div>
 
     <!-- Contenedor de Notificaciones Toast -->
-    <div id="toast-container" class="hud-scalable-tr fixed top-24 sm:top-20 right-2 sm:right-3 z-40 flex flex-col gap-2 pointer-events-none max-w-[85vw]"></div>
+    <div id="toast-container" class="hud-scalable-tr fixed top-24 sm:top-20 right-2 sm:right-3 z-[300] flex flex-col gap-2 pointer-events-none max-w-[85vw]"></div>
 
   </div>
 
   <!-- Input oculto para importar partida desde archivo -->
+  <!-- ===== MENÚ PRINCIPAL ===== -->
+  <div id="main-menu" class="fixed inset-0 z-[200] overflow-y-auto bg-slate-950">
+    <div class="menu-bg absolute inset-0 pointer-events-none"></div>
+    <div class="relative min-h-full flex items-center justify-center p-3 sm:p-6">
+      <div id="main-menu-content" class="w-full max-w-3xl"></div>
+    </div>
+  </div>
+  <input type="file" id="menu-import-input" accept=".json,application/json" class="hidden" onchange="handleMenuImportFile(event)" />
+  <div id="fps-counter" class="hidden fixed top-1 left-1 z-[250] px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-mono text-emerald-300 pointer-events-none">-- FPS</div>
+
   <input type="file" id="import-file-input" accept=".json,application/json" class="hidden" onchange="handleImportFile(event)" />
 
   <script>
@@ -460,6 +484,314 @@
     const TILE_SIZE = 48;
     let GRID_COLS = 38;
     let GRID_ROWS = 28;
+    // ##########################################################################
+    //  MÓDULO INDEPENDIENTE: MaterialGenerator (generador procedural de TIPOS de material)
+    //  Todavía NO está conectado a generateWorld()/expandMap(): no cambia el juego actual.
+    //  Ver la documentación de la clase para su uso (getMaterialAt, generateArea, unlockChunk).
+    // ##########################################################################
+    /**
+     * ============================================================================
+     *  MaterialGenerator — generador procedural de TIPOS de material por casilla
+     * ============================================================================
+     *  Qué hace:   dado (x, y) decide QUÉ material hay en esa casilla (o ninguno).
+     *  Qué NO hace: no calcula ni asigna cantidades; eso lo sigue haciendo tu juego.
+     *
+     *  Materiales (de MAYOR a MENOR prioridad / rareza):
+     *      1. "Cobre bruto"  (id 'copper_ore')
+     *      2. "Hierro"       (id 'iron_ore')
+     *      3. "Piedra"       (id 'stone')
+     *      4. "Carbón"       (id 'coal')
+     *      +  casilla vacía  → null
+     *
+     *  Cómo decide:
+     *    - Cada material tiene su propio ruido 2D coherente (value-noise suavizado con
+     *      interpolación quíntica + fBm de varias octavas) → formas de veta naturales.
+     *    - El ruido se "ecualiza" (se pasa por su función de distribución) para que el umbral
+     *      sea directamente una COBERTURA: coverage 0.05 ≈ 5% de las casillas con ese ruido activo.
+     *      Así densityMultiplier y distanceBoost escalan de forma lineal y predecible.
+     *    - Cada material usa un offset de semilla INDEPENDIENTE (derivado de MASTER_SEED)
+     *      y su propia escala, así sus veteados no coinciden entre sí.
+     *    - Se evalúan por prioridad: gana el PRIMER material cuyo ruido esté activo en esa casilla.
+     *    - Es una función pura de (semilla, x, y, parámetros) → totalmente determinista.
+     *
+     *  Coordenadas:
+     *    Trabaja con coordenadas GLOBALES de mundo (enteras, pueden ser negativas).
+     *    El origen (0, 0) es el punto desde el que se mide la distancia. Si tu rejilla
+     *    usa índices desplazados (p. ej. 0..W-1), convierte antes de llamar:
+     *        gen.getMaterialAt(gridX - originGridX, gridY - originGridY)
+     *
+     *  Expansiones / chunks:
+     *    Las casillas generadas se guardan en una caché y NUNCA se recalculan: si luego
+     *    cambias densityMultiplier o amplías el mapa, lo ya generado permanece idéntico.
+     *
+     *  Ejemplo rápido:
+     *      const gen = new MaterialGenerator({ masterSeed: 749201, densityMultiplier: 1 });
+     *      gen.getMaterialAt(12, -7);                  // 'iron_ore' | 'coal' | ... | null
+     *      const area = gen.generateArea(-20, -14, 40, 28);   // area.cells[row][col]
+     *      const chunk = gen.unlockChunk(2, 0);         // celdas 32..47 x 0..15 (chunkSize 16)
+     * ============================================================================
+     */
+    class MaterialGenerator {
+      /** Semilla maestra por defecto. */
+      static DEFAULT_SEED = 749201;
+
+      /** Valor devuelto para una casilla vacía. */
+      static EMPTY = null;
+
+      /**
+       * Materiales por orden de prioridad (índice 0 = mayor prioridad / más raro).
+       *  - scale:         tamaño aproximado de las vetas en casillas (mayor = vetas más grandes)
+       *  - coverage:      fracción base de casillas en las que el ruido del material está activo
+       *                   (antes de que un material de mayor prioridad se quede la casilla)
+       *  - distanceBoost: aumento RELATIVO de la cobertura al alcanzar `distanceRange` casillas de
+       *                   distancia al origen: cobertura(d) = coverage · (1 + distanceBoost · min(1, d/range)).
+       *                   Mayor prioridad ⇒ mayor boost (aparece con más facilidad lejos del origen).
+       */
+      static DEFAULT_MATERIALS = [
+        { id: 'copper_ore', name: 'Cobre bruto', scale: 8,  coverage: 0.045, distanceBoost: 2.0 },
+        { id: 'iron_ore',   name: 'Hierro',      scale: 10, coverage: 0.085, distanceBoost: 1.0 },
+        { id: 'stone',      name: 'Piedra',      scale: 13, coverage: 0.130, distanceBoost: 0.25 },
+        { id: 'coal',       name: 'Carbón',      scale: 11, coverage: 0.110, distanceBoost: 0.0 }
+      ];
+
+      /**
+       * @param {Object}  [options]
+       * @param {number}  [options.masterSeed=749201]     Semilla maestra (entero).
+       * @param {number}  [options.densityMultiplier=1]   >1 más casillas con material; <1 más vacías.
+       * @param {number}  [options.chunkSize=16]          Lado de un chunk en casillas.
+       * @param {number}  [options.distanceRange=60]      Distancia (casillas) a la que se aplica la ganancia completa.
+       * @param {number}  [options.octaves=3]             Octavas del fBm (más = más detalle).
+       * @param {number}  [options.persistence=0.5]       Peso de cada octava siguiente.
+       * @param {Array}   [options.materials]             Sustituye DEFAULT_MATERIALS (mismo formato, orden = prioridad).
+       * @param {boolean} [options.cache=true]            Guardar casillas generadas (necesario para respetar zonas previas).
+       */
+      constructor(options = {}) {
+        this.masterSeed = (options.masterSeed ?? MaterialGenerator.DEFAULT_SEED) | 0;
+        this.densityMultiplier = options.densityMultiplier ?? 1;
+        this.chunkSize = Math.max(1, Math.floor(options.chunkSize ?? 16));
+        this.distanceRange = Math.max(1, options.distanceRange ?? 60);
+        this.octaves = Math.max(1, Math.floor(options.octaves ?? 3));
+        this.persistence = options.persistence ?? 0.5;
+        this.materials = (options.materials ?? MaterialGenerator.DEFAULT_MATERIALS).map(m => ({ ...m }));
+        this.useCache = options.cache !== false;
+
+        /** @private casillas ya generadas: clave numérica -> índice de material (-1 = vacía) */
+        this._cache = new Map();
+        this._seeds = this.materials.map((_, i) => this._materialSeed(i));
+        /** @private tabla de cuantiles del ruido (se construye una vez, de forma determinista) */
+        this._quantiles = null;
+      }
+
+      // ---------------------------------------------------------------------------
+      //  API pública
+      // ---------------------------------------------------------------------------
+
+      /**
+       * Material de una casilla. Si ya fue generada antes, devuelve exactamente lo que
+       * se generó entonces (aunque hayas cambiado la densidad después).
+       * @param {number} x  Coordenada global X (entera)
+       * @param {number} y  Coordenada global Y (entera)
+       * @returns {string|null} id del material ('copper_ore'|'iron_ore'|'stone'|'coal') o null si está vacía
+       */
+      getMaterialAt(x, y) {
+        x = Math.floor(x); y = Math.floor(y);
+        if (this.useCache) {
+          const key = this._key(x, y);
+          let idx = this._cache.get(key);
+          if (idx === undefined) {
+            idx = this._computeIndex(x, y);
+            this._cache.set(key, idx);
+          }
+          return idx < 0 ? MaterialGenerator.EMPTY : this.materials[idx].id;
+        }
+        const idx = this._computeIndex(x, y);
+        return idx < 0 ? MaterialGenerator.EMPTY : this.materials[idx].id;
+      }
+
+      /**
+       * Genera (o recupera de la caché) un rectángulo de casillas.
+       * @returns {{startX:number,startY:number,width:number,height:number,cells:Array<Array<string|null>>,newCells:number}}
+       *          cells[fila][columna] = id | null. `newCells` = casillas calculadas por primera vez.
+       */
+      generateArea(startX, startY, width, height) {
+        startX = Math.floor(startX); startY = Math.floor(startY);
+        width = Math.max(0, Math.floor(width)); height = Math.max(0, Math.floor(height));
+        const before = this._cache.size;
+        const cells = [];
+        for (let j = 0; j < height; j++) {
+          const row = new Array(width);
+          for (let i = 0; i < width; i++) row[i] = this.getMaterialAt(startX + i, startY + j);
+          cells.push(row);
+        }
+        return { startX, startY, width, height, cells, newCells: this.useCache ? this._cache.size - before : width * height };
+      }
+
+      /**
+       * Desbloquea un chunk (coordenadas de chunk). El chunk (cx, cy) cubre las casillas
+       * [cx*chunkSize, (cx+1)*chunkSize) × [cy*chunkSize, (cy+1)*chunkSize).
+       * Devuelve lo mismo que generateArea.
+       */
+      unlockChunk(chunkX, chunkY) {
+        const s = this.chunkSize;
+        return this.generateArea(chunkX * s, chunkY * s, s, s);
+      }
+
+      /**
+       * Información de depuración de una casilla: valor de ruido por material y umbrales efectivos.
+       * (No usa ni escribe la caché.)
+       */
+      inspectCell(x, y) {
+        x = Math.floor(x); y = Math.floor(y);
+        const dist = this.distanceFromOrigin(x, y);
+        return this.materials.map((m, i) => {
+          const noise = this._noise(x, y, i);
+          const coverage = this._effectiveCoverage(i, dist);
+          return { id: m.id, name: m.name, priority: i + 1, noise, uniform: this._uniform(noise), coverage, active: this._uniform(noise) >= 1 - coverage };
+        });
+      }
+
+      /** Distancia euclídea al origen (0, 0). */
+      distanceFromOrigin(x, y) { return Math.hypot(x, y); }
+
+      /** Ajusta la densidad. Solo afecta a casillas AÚN no generadas (las previas se respetan). */
+      setDensityMultiplier(value) { this.densityMultiplier = Math.max(0, Number(value) || 0); }
+
+      /** ¿Esta casilla ya fue generada (y por tanto está "congelada")? */
+      isGenerated(x, y) { return this._cache.has(this._key(Math.floor(x), Math.floor(y))); }
+
+      /** Cantidad de casillas congeladas en caché. */
+      get generatedCount() { return this._cache.size; }
+
+      /** Olvida las casillas generadas (la siguiente consulta recalcula con los parámetros actuales). */
+      clearCache() { this._cache.clear(); }
+
+      /**
+       * Serializa lo generado para guardarlo en tu partida (formato compacto).
+       * @returns {{masterSeed:number,materials:string[],cells:Array<[number,number,number]>}}
+       */
+      exportState() {
+        const cells = [];
+        for (const [key, idx] of this._cache) { const [x, y] = this._unkey(key); cells.push([x, y, idx]); }
+        return { masterSeed: this.masterSeed, materials: this.materials.map(m => m.id), cells };
+      }
+
+      /** Restaura el resultado de exportState() (la semilla y el orden de materiales deben coincidir). */
+      importState(state) {
+        if (!state || state.masterSeed !== this.masterSeed) return false;
+        const ids = this.materials.map(m => m.id);
+        if (!Array.isArray(state.materials) || state.materials.join() !== ids.join()) return false;
+        this._cache.clear();
+        for (const [x, y, idx] of state.cells) this._cache.set(this._key(x, y), idx);
+        return true;
+      }
+
+      // ---------------------------------------------------------------------------
+      //  Internos
+      // ---------------------------------------------------------------------------
+
+      /** @private Primer material (por prioridad) cuyo ruido está activo en la casilla; -1 si ninguno. */
+      _computeIndex(x, y) {
+        const dist = this.distanceFromOrigin(x, y);
+        for (let i = 0; i < this.materials.length; i++) {
+          const coverage = this._effectiveCoverage(i, dist);
+          if (coverage <= 0) continue;
+          if (this._uniform(this._noise(x, y, i)) >= 1 - coverage) return i;
+        }
+        return -1;
+      }
+
+      /**
+       * @private Cobertura efectiva del material `i` a distancia `dist`:
+       *   coverage · (1 + distanceBoost · rampa) · densityMultiplier, acotada a [0, 1].
+       */
+      _effectiveCoverage(i, dist) {
+        const m = this.materials[i];
+        const ramp = Math.min(1, dist / this.distanceRange);
+        const c = m.coverage * (1 + (m.distanceBoost || 0) * ramp) * this.densityMultiplier;
+        return Math.min(1, Math.max(0, c));
+      }
+
+      /** @private Convierte un valor de ruido en una variable ~uniforme [0,1] (ecualización por cuantiles). */
+      _uniform(v) {
+        if (!this._quantiles) this._buildQuantiles();
+        const q = this._quantiles;
+        let lo = 0, hi = q.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (q[mid] < v) lo = mid + 1; else hi = mid; }
+        return lo / q.length;
+      }
+
+      /** @private Muestrea el fBm en puntos lejanos y casi independientes para estimar su distribución. */
+      _buildQuantiles() {
+        const N = 8192, refSeed = this._materialSeed(9973);
+        const arr = new Float64Array(N);
+        for (let k = 0; k < N; k++) {
+          arr[k] = this._fbm(this._hashUnit(refSeed, k, 17) * 60000, this._hashUnit(refSeed, k, 91) * 60000, refSeed);
+        }
+        arr.sort();
+        this._quantiles = arr;
+      }
+
+      /** @private Ruido fBm coherente en [0,1] para el material `i` en (x, y). */
+      _noise(x, y, i) {
+        const m = this.materials[i];
+        const seed = this._seeds[i];
+        const f = 1 / Math.max(1e-6, m.scale);
+        // offset de coordenadas por material (además de la semilla) para decorrelacionar aún más
+        const ox = this._hashUnit(seed, 7919, 104729) * 4096;
+        const oy = this._hashUnit(seed, 15485863, 32452843) * 4096;
+        return this._fbm(x * f + ox, y * f + oy, seed);
+      }
+
+      /** @private fBm de value-noise (octavas con frecuencia ×2 y amplitud × persistence), normalizado a [0,1]. */
+      _fbm(px, py, seed) {
+        let freq = 1, amp = 1, sum = 0, norm = 0;
+        for (let o = 0; o < this.octaves; o++) {
+          sum += amp * this._valueNoise(px * freq, py * freq, (seed + o * 0x632BE5AB) | 0);
+          norm += amp;
+          amp *= this.persistence;
+          freq *= 2;
+        }
+        return sum / norm;
+      }
+
+      /** @private Value-noise 2D con interpolación quíntica (continuo y suave). */
+      _valueNoise(px, py, seed) {
+        const x0 = Math.floor(px), y0 = Math.floor(py);
+        const fx = px - x0, fy = py - y0;
+        const u = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+        const v = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+        const a = this._hashUnit(seed, x0, y0);
+        const b = this._hashUnit(seed, x0 + 1, y0);
+        const c = this._hashUnit(seed, x0, y0 + 1);
+        const d = this._hashUnit(seed, x0 + 1, y0 + 1);
+        return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
+      }
+
+      /** @private Hash entero 2D → [0,1) determinista. */
+      _hashUnit(seed, x, y) {
+        let h = (seed ^ Math.imul(x | 0, 0x27D4EB2D) ^ Math.imul(y | 0, 0x165667B1)) | 0;
+        h = Math.imul(h ^ (h >>> 15), 0x85EBCA6B);
+        h = Math.imul(h ^ (h >>> 13), 0xC2B2AE35);
+        h ^= h >>> 16;
+        return (h >>> 0) / 4294967296;
+      }
+
+      /** @private Offset de semilla independiente por material, derivado de la semilla maestra. */
+      _materialSeed(i) {
+        let h = (this.masterSeed ^ Math.imul(i + 1, 0x9E3779B1)) | 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7FEB352D);
+        h = Math.imul(h ^ (h >>> 15), 0x846CA68B);
+        return (h ^ (h >>> 16)) | 0;
+      }
+
+      /** @private Clave numérica de casilla (válida para |x|,|y| < 1.048.576). */
+      _key(x, y) { return (x + 1048576) * 2097152 + (y + 1048576); }
+      _unkey(k) { const yy = k % 2097152; return [Math.floor(k / 2097152) - 1048576, yy - 1048576]; }
+    }
+
+    if (typeof module !== 'undefined' && module.exports) module.exports = MaterialGenerator;
+    // ##################### fin del módulo MaterialGenerator #####################
+
     const SAVE_KEY = 'factoria2d_save_v4'; // v4: incompatible con partidas anteriores (Almacén Principal + operadores)
     const AUTOSAVE_INTERVAL = 600; // 10 minutos exactos (600 segundos)
     const SKILL_COST_SCALE_PER_RANK = 2.15; // +115% adicional al coste anterior por cada mejora posterior
@@ -495,6 +827,10 @@
     const BARRACKS_COST_GROWTH = 1.3;   // cada Barraca adicional cuesta un 30% más (escalado progresivo)
     const BANK_LIMIT = 2;               // única excepción a la ausencia de límites de construcción
     const START_CREDITS = 60;           // capital inicial
+    // Generación procedural de materiales (ver MaterialGenerator)
+    const MASTER_SEED = 749201;                 // semilla maestra por defecto
+    const RANDOMIZE_SEED_ON_NEW_GAME = false;   // true = cada partida nueva usa una semilla aleatoria
+    const WORLD_DENSITY = 0.30;                 // densityMultiplier del generador (casillas con material vs vacías)
     const MAX_OPS_PER_BUILDING = 10;
     const OP_BONUS_PER_EXTRA = 0.10;    // +10% por operador adicional
     const OP_MINE_INTERVALS = [30, 21, 14, 9, 7, 5]; // s/ud según nivel de "Herramientas de Operador" (0..5); base 1 ud / 30 s
@@ -949,6 +1285,8 @@
       operators: [],
       nextOpId: 1,
       wires: [],
+      worldSeed: MASTER_SEED,
+      worldDensity: WORLD_DENSITY,
       mapLevel: 0,
       demolishCount: 0,
       gameSpeed: 1,
@@ -991,25 +1329,34 @@
     let storageListCache = null;
     let popCapCache = null;
     let wiringFrom = null;
+    let materialGen = null;
     const toastCooldown = {};
 
     let powerSubnets = [];
     let tileSubnetMap = {};
     let powerWires = [];
 
+    // ============================================================================
+    // ARRANQUE: solo se prepara el menú principal. El bucle del juego NO corre hasta empezar/cargar una partida.
+    // ============================================================================
+    let inputsReady = false;
+    let menuVisible = true;
+    let menuView = 'main';           // 'main' | 'confirmNew' | 'load' | 'confirmDelete' | 'settings'
+    let menuSettingsTab = 'controls';
+    let menuImportState = null;      // { name, size, error?, data?, meta? }
+    let menuNotice = null;           // { type, text }
+    let pendingKeyConflict = null;
+
     window.onload = () => {
       canvas = document.getElementById('gameCanvas');
       ctx = canvas.getContext('2d');
       gameFrameEl = document.getElementById('game-frame');
 
-      const loaded = loadGame();
-      if (!loaded) {
-        initNewGame();
-        state.uiScale = getAutoScreenScale();
-      }
-
+      loadPrefs();
+      applyPrefsToState();
       applyDisplaySettings();
       applyUIScale();
+
       window.addEventListener('resize', () => {
         applyDisplaySettings();
         applyUIScale();
@@ -1018,31 +1365,718 @@
       document.addEventListener('fullscreenchange', () => {
         applyDisplaySettings();
         applyUIScale();
-        if (!document.getElementById('modal-overlay').classList.contains('hidden') && activeModalTab === 'pause') {
+        if (menuVisible) renderMainMenu();
+        else if (!document.getElementById('modal-overlay').classList.contains('hidden') && activeModalTab === 'pause') {
           renderModalContent();
         }
       });
 
+      installGlobalRebindCapture();
+      showMainMenu('main');
+    };
+
+    // Inicia la sesión de juego con el estado ya preparado (partida nueva o cargada)
+    function beginGameSession() {
+      hideMainMenu();
+      applyGraphicsPrefs();
+      applyDisplaySettings();
+      applyUIScale();
       recalculatePowerGrid();
       recalculateAllMarketPrices(false);
 
       camera.x = -(GRID_COLS * TILE_SIZE) / 2 + frameRenderSize.width / 2;
       camera.y = -(GRID_ROWS * TILE_SIZE) / 2 + frameRenderSize.height / 2;
 
+      closeModal();
+      closeInspector();
       invalidateCaps();
       renderHotbar();
       updateControlsHUD();
       setGameSpeed(1);
       setBuildMenu(true);
       updateHUD();
-      setupInputs();
+      if (!inputsReady) { setupInputs(); inputsReady = true; }
 
-      lastTime = performance.now();
-      lastPumpTime = lastTime;
-      lastRafAt = lastTime;
+      autosaveTimer = 0;
+      simAccumulator = 0;
+      gameRunning = true;
+      const t = performance.now();
+      lastTime = t; lastPumpTime = t; lastRafAt = t; lastRenderAt = t; fpsStamp = t; fpsFrames = 0;
       startBackgroundClock();
-      requestAnimationFrame(gameLoop);
-    };
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(gameLoop);
+      applyGraphicsPrefs();
+
+      // Pantalla completa al iniciar (requiere un gesto del usuario: se llega desde un clic del menú)
+      if (userPrefs.graphics.startFullscreen && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    }
+
+    function stopGameSession() {
+      gameRunning = false;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      stopBackgroundClock();
+    }
+
+    function returnToMainMenu() {
+      saveGame(false);
+      stopGameSession();
+      closeModal();
+      closeInspector();
+      hideNodeInfo();
+      applyGraphicsPrefs();
+      showMainMenu('main');
+    }
+
+    // ============================================================================
+    // PREFERENCIAS (controles + gráficos): se guardan aparte de las partidas
+    // ============================================================================
+    const PREFS_KEY = 'factoria2d_prefs_v1';
+    const SAVE_VERSION = 10;
+    const MIN_SAVE_VERSION = 7;
+    const RESERVED_KEYS = ['tab', 'f1'];
+    const PARTICLE_QUALITY = { high: 1, medium: 0.5, low: 0.2, off: 0 };
+    const PARTICLE_LABELS = { high: 'Alta', medium: 'Media', low: 'Baja', off: 'Desactivadas' };
+    const DEFAULT_GRAPHICS = { particleQuality: 'high', fpsCap: 0, showFps: false, uiAnimations: true, startFullscreen: false };
+    let userPrefs = { keybinds: {}, display: null, uiScale: null, graphics: { ...DEFAULT_GRAPHICS } };
+    let userPrefsExisted = false;
+
+    function sanitizeKeybinds(raw) {
+      const out = {};
+      if (raw && typeof raw === 'object') {
+        for (const action of Object.keys(KEYBIND_LABELS)) {
+          const v = raw[action];
+          if (typeof v === 'string' && v.length >= 1 && v.length <= 20) out[action] = v.toLowerCase();
+        }
+      }
+      return out;
+    }
+
+    function sanitizeDisplay(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      return {
+        presetId: typeof raw.presetId === 'string' ? raw.presetId : 'auto_full',
+        width: Math.max(0, Math.min(4096, Number(raw.width) || 0)),
+        height: Math.max(0, Math.min(4096, Number(raw.height) || 0)),
+        aspectRatio: typeof raw.aspectRatio === 'string' ? raw.aspectRatio : 'auto'
+      };
+    }
+
+    function sanitizeGraphics(raw) {
+      const g = { ...DEFAULT_GRAPHICS };
+      if (raw && typeof raw === 'object') {
+        if (PARTICLE_QUALITY[raw.particleQuality] !== undefined) g.particleQuality = raw.particleQuality;
+        if ([0, 30, 60].includes(Number(raw.fpsCap))) g.fpsCap = Number(raw.fpsCap);
+        g.showFps = raw.showFps === true;
+        g.uiAnimations = raw.uiAnimations !== false;
+        g.startFullscreen = raw.startFullscreen === true;
+      }
+      return g;
+    }
+
+    function loadPrefs() {
+      try {
+        const txt = localStorage.getItem(PREFS_KEY);
+        if (!txt) return;
+        const raw = JSON.parse(txt);
+        if (!raw || typeof raw !== 'object') return;
+        userPrefs = {
+          keybinds: sanitizeKeybinds(raw.keybinds),
+          display: sanitizeDisplay(raw.display),
+          uiScale: Number.isFinite(raw.uiScale) ? Math.min(1.35, Math.max(0.75, raw.uiScale)) : null,
+          graphics: sanitizeGraphics(raw.graphics)
+        };
+        userPrefsExisted = true;
+      } catch (e) { /* preferencias dañadas: se usan los valores por defecto */ }
+    }
+
+    function persistPrefs() {
+      if (state) {
+        userPrefs.keybinds = sanitizeKeybinds(state.keybinds);
+        userPrefs.display = sanitizeDisplay(state.displaySettings);
+        userPrefs.uiScale = Number.isFinite(state.uiScale) ? state.uiScale : null;
+      }
+      try {
+        localStorage.setItem(PREFS_KEY, JSON.stringify({ version: 1, ...userPrefs }));
+        userPrefsExisted = true;
+      } catch (e) { /* sin almacenamiento: las preferencias duran solo la sesión */ }
+    }
+
+    function applyPrefsToState() {
+      state.keybinds = { ...DEFAULT_KEYBINDS, ...userPrefs.keybinds };
+      state.displaySettings = userPrefs.display ? { ...userPrefs.display } : { presetId: 'auto_full', width: 0, height: 0, aspectRatio: 'auto' };
+      state.uiScale = userPrefs.uiScale !== null ? userPrefs.uiScale : getAutoScreenScale();
+      applyGraphicsPrefs();
+    }
+
+    // Guardados antiguos incluían teclas/pantalla: si el jugador aún no tiene preferencias, se adoptan una sola vez
+    function adoptLegacyPrefsFromSave(data) {
+      userPrefs.keybinds = sanitizeKeybinds(data.keybinds);
+      userPrefs.display = sanitizeDisplay(data.displaySettings);
+      userPrefs.uiScale = Number.isFinite(data.uiScale) ? Math.min(1.35, Math.max(0.75, data.uiScale)) : null;
+      try { localStorage.setItem(PREFS_KEY, JSON.stringify({ version: 1, ...userPrefs })); } catch (e) {}
+      userPrefsExisted = true;
+    }
+
+    function applyGraphicsPrefs() {
+      const g = userPrefs.graphics;
+      document.body.classList.toggle('reduce-anim', !g.uiAnimations);
+      const fps = document.getElementById('fps-counter');
+      if (fps) fps.classList.toggle('hidden', !(g.showFps && gameRunning));
+    }
+
+    function setGraphicsPref(key, value) {
+      const next = { ...userPrefs.graphics, [key]: value };
+      userPrefs.graphics = sanitizeGraphics(next);
+      applyGraphicsPrefs();
+      refreshSettingsViews();
+    }
+
+    function resetGraphicsPrefs() {
+      userPrefs.graphics = { ...DEFAULT_GRAPHICS };
+      state.displaySettings = { presetId: 'auto_full', width: 0, height: 0, aspectRatio: 'auto' };
+      state.uiScale = getAutoScreenScale();
+      applyGraphicsPrefs();
+      applyDisplaySettings();
+      applyUIScale();
+      refreshSettingsViews();
+      showToast('🖼️ Gráficos restablecidos a los valores por defecto', 'info');
+    }
+
+    function refreshSettingsViews() {
+      persistPrefs();
+      rerenderSettingsViews();
+    }
+
+    function rerenderSettingsViews() {
+      if (menuVisible) { renderMainMenu(); return; }
+      if (!document.getElementById('modal-overlay').classList.contains('hidden') && activeModalTab === 'pause') renderModalContent();
+    }
+
+    // ----- Reasignación de teclas con detección de conflictos (menú principal y menú de pausa)
+    function installGlobalRebindCapture() {
+      window.addEventListener('keydown', (e) => {
+        if (!listeningKeyAction) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const key = e.key.toLowerCase();
+        if (['shift', 'control', 'alt', 'meta', 'capslock'].includes(key)) return;
+        if (key === 'escape' && listeningKeyAction !== 'pauseMenu') {
+          listeningKeyAction = null;
+          rerenderSettingsViews();
+          return;
+        }
+        attemptRebind(listeningKeyAction, key);
+      }, true);
+    }
+
+    function getDuplicateKeys(kb) {
+      const counts = {};
+      for (const action of Object.keys(KEYBIND_LABELS)) counts[kb[action]] = (counts[kb[action]] || 0) + 1;
+      return new Set(Object.keys(counts).filter(k => counts[k] > 1));
+    }
+
+    function attemptRebind(action, key) {
+      listeningKeyAction = null;
+      if (RESERVED_KEYS.includes(key)) {
+        showToast(`La tecla ${formatKeyLabel(key)} está reservada por el juego`, 'error');
+        rerenderSettingsViews();
+        return;
+      }
+      const kb = state.keybinds;
+      const other = Object.keys(KEYBIND_LABELS).find(a => a !== action && kb[a] === key);
+      if (other) {
+        pendingKeyConflict = { action, key, other };
+        rerenderSettingsViews();
+        return;
+      }
+      commitRebind(action, key);
+    }
+
+    function commitRebind(action, key) {
+      state.keybinds[action] = key;
+      pendingKeyConflict = null;
+      if (gameRunning) { updateControlsHUD(); renderHotbar(); }
+      refreshSettingsViews();
+      showToast('✅ Tecla actualizada correctamente', 'success');
+    }
+
+    function resolveKeyConflict(mode) {
+      const c = pendingKeyConflict;
+      pendingKeyConflict = null;
+      if (c && mode === 'swap') {
+        const oldKey = state.keybinds[c.action];
+        state.keybinds[c.other] = oldKey;
+        state.keybinds[c.action] = c.key;
+        if (gameRunning) { updateControlsHUD(); renderHotbar(); }
+        refreshSettingsViews();
+        showToast(`🔁 Teclas intercambiadas: «${KEYBIND_LABELS[c.action]}» ↔ «${KEYBIND_LABELS[c.other]}»`, 'success');
+        return;
+      }
+      rerenderSettingsViews();
+    }
+
+    function buildKeybindingsHtml() {
+      const kb = state.keybinds || DEFAULT_KEYBINDS;
+      const dups = getDuplicateKeys(kb);
+      const rows = Object.entries(KEYBIND_LABELS).map(([action, label]) => {
+        const listening = listeningKeyAction === action;
+        const dup = dups.has(kb[action]);
+        const isDefault = kb[action] === DEFAULT_KEYBINDS[action];
+        return `
+          <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/90 border ${dup ? 'border-red-500/70' : 'border-slate-800'} gap-2">
+            <span class="text-xs text-slate-200">${label}${dup ? ' <span class="text-red-400 font-bold">⚠ duplicada</span>' : ''}${isDefault ? '' : ' <span class="text-sky-400 text-[10px]">(personalizada)</span>'}</span>
+            <button onclick="startRebindKey('${action}')" class="shrink-0 px-3 py-1 rounded-lg font-mono text-xs font-bold border transition cursor-pointer ${listening ? 'bg-amber-500 text-slate-950 border-amber-300 animate-pulse' : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border-slate-600'}">
+              ${listening ? 'Pulsa una tecla... (Esc cancela)' : formatKeyLabel(kb[action])}
+            </button>
+          </div>`;
+      }).join('');
+      const c = pendingKeyConflict;
+      const banner = c ? `
+        <div class="mb-3 p-3 rounded-xl bg-red-950/40 border border-red-500/60 text-xs text-red-100 space-y-2">
+          <div>⚠ La tecla <strong class="font-mono text-amber-300">${formatKeyLabel(c.key)}</strong> ya está asignada a «<strong>${KEYBIND_LABELS[c.other]}</strong>». No se pueden repetir teclas.</div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="resolveKeyConflict('swap')" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer">Intercambiar con «${KEYBIND_LABELS[c.other]}»</button>
+            <button onclick="resolveKeyConflict('cancel')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer">Cancelar</button>
+          </div>
+        </div>` : '';
+      return `
+        <div>
+          <div class="flex items-center justify-between mb-2.5 gap-2">
+            <h4 class="font-industrial font-bold text-xs uppercase tracking-wider text-amber-400">⌨️ Configuración y Reasignación de Teclas</h4>
+            <button onclick="resetDefaultKeybinds()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-200 font-bold cursor-pointer">↺ Restablecer por defecto</button>
+          </div>
+          ${banner}
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">${rows}</div>
+          <p class="text-[11px] text-slate-500 mt-2">Teclas fijas del juego: <span class="font-mono text-slate-300">Tab</span> (alterna el submenú de construcción), <span class="font-mono text-slate-300">F1</span> (menú de pruebas, desde la pausa), <span class="font-mono text-slate-300">Ctrl</span>+clic (añadir a la selección) y <span class="font-mono text-slate-300">Shift</span>+arrastre (mover la cámara).</p>
+        </div>`;
+    }
+
+    // ----- Gráficos: sección compartida (menú principal y menú de pausa)
+    function buildResolutionHtml() {
+      const ds = state.displaySettings || { presetId: 'auto_full', width: 0, height: 0, aspectRatio: 'auto' };
+      const presetOptionsHtml = DEVICE_PRESETS.map(p => `<option value="${p.id}" ${ds.presetId === p.id ? 'selected' : ''}>${p.label}</option>`).join('');
+      const scalePct = Math.round((state.uiScale || 1) * 100);
+      return `
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-sky-500/30 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="font-industrial font-bold text-xs uppercase tracking-wider text-sky-300">📐 Resolución y Relación de Aspecto</h4>
+              <p class="text-[11px] text-slate-400">Resolución interna: <strong class="text-slate-200 font-mono">${canvas.width}×${canvas.height}</strong></p>
+            </div>
+            <button onclick="autoDetectDisplay()" class="px-3 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/45 border border-emerald-400/60 text-emerald-300 text-xs font-bold transition cursor-pointer">✨ Detectar Automáticamente</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Dispositivo / Perfil Estándar</label>
+              <select onchange="selectDevicePreset(this.value)" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:border-sky-400 outline-none cursor-pointer">${presetOptionsHtml}</select>
+            </div>
+            <div>
+              <label class="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Relación de Aspecto</label>
+              <select onchange="updateAspectRatioChoice(this.value)" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:border-sky-400 outline-none cursor-pointer">
+                <option value="auto" ${ds.aspectRatio === 'auto' ? 'selected' : ''}>Automática (Ajustar a marco)</option>
+                <option value="16:9" ${ds.aspectRatio === '16:9' ? 'selected' : ''}>16:9</option>
+                <option value="20:9" ${ds.aspectRatio === '20:9' ? 'selected' : ''}>20:9</option>
+                <option value="16:10" ${ds.aspectRatio === '16:10' ? 'selected' : ''}>16:10</option>
+                <option value="21:9" ${ds.aspectRatio === '21:9' ? 'selected' : ''}>21:9</option>
+                <option value="manual" ${ds.aspectRatio === 'manual' ? 'selected' : ''}>Manual (Libre)</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Ancho Manual (px)</label>
+              <input type="number" min="320" max="4096" step="10" value="${ds.width > 0 ? ds.width : canvas.width}" onchange="updateManualResolution('width', this.value); persistPrefs();" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs font-mono text-amber-300 focus:border-amber-400 outline-none" />
+            </div>
+            <div>
+              <label class="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Alto Manual (px)</label>
+              <input type="number" min="240" max="4096" step="10" value="${ds.height > 0 ? ds.height : canvas.height}" onchange="updateManualResolution('height', this.value); persistPrefs();" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs font-mono text-amber-300 focus:border-amber-400 outline-none" />
+            </div>
+          </div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-amber-500/30 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="font-industrial font-bold text-xs uppercase tracking-wider text-amber-400">🖥️ Escalado de Interfaz (HUD)</h4>
+              <p class="text-[11px] text-slate-400">Tamaño del HUD y de los paneles.</p>
+            </div>
+            <span class="ui-scale-label font-mono text-sm font-bold text-amber-300 bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-700">${scalePct}%</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <input type="range" min="75" max="135" step="5" value="${scalePct}" oninput="setUIScale(this.value / 100)" class="ui-scale-slider flex-1 min-w-[160px] accent-amber-500 cursor-pointer" />
+            <div class="flex items-center gap-1">
+              <button onclick="setUIScale(0.75)" class="px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer">75%</button>
+              <button onclick="setUIScale(1.0)" class="px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold bg-slate-800 hover:bg-slate-700 text-amber-300 cursor-pointer">100%</button>
+              <button onclick="setUIScale(getAutoScreenScale())" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-600/25 hover:bg-sky-600/40 text-sky-300 border border-sky-500/40 cursor-pointer">Auto</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function toggleBtn(on, onclickJs) {
+      return `<button onclick="${onclickJs}" class="shrink-0 px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer ${on ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200' : 'bg-slate-800 border-slate-600 text-slate-300'}">${on ? 'Activado' : 'Desactivado'}</button>`;
+    }
+
+    function buildGraphicsExtrasHtml() {
+      const g = userPrefs.graphics;
+      const fsActive = isFullscreenActive();
+      const qOpts = Object.keys(PARTICLE_QUALITY).map(k => `<option value="${k}" ${g.particleQuality === k ? 'selected' : ''}>${PARTICLE_LABELS[k]}</option>`).join('');
+      const fpsOpts = [[0, 'Sin límite (sigue al monitor / V-Sync)'], [60, '60 FPS'], [30, '30 FPS (ahorro de batería)']]
+        .map(([v, l]) => `<option value="${v}" ${g.fpsCap === v ? 'selected' : ''}>${l}</option>`).join('');
+      const row = (title, desc, control) => `
+        <div class="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800">
+          <div><div class="text-xs text-slate-200 font-semibold">${title}</div><div class="text-[11px] text-slate-500">${desc}</div></div>
+          ${control}
+        </div>`;
+      return `
+        <div class="p-3.5 rounded-xl bg-slate-900/90 border border-emerald-500/30 space-y-2.5">
+          <h4 class="font-industrial font-bold text-xs uppercase tracking-wider text-emerald-300">✨ Efectos y Rendimiento</h4>
+          ${row('Calidad de partículas', 'Chispas, humo y ráfagas. "Desactivadas" ahorra GPU.', `<select onchange="setGraphicsPref('particleQuality', this.value)" class="rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 outline-none cursor-pointer">${qOpts}</select>`)}
+          ${row('Límite de FPS', 'Limita solo el dibujado; la simulación no cambia.', `<select onchange="setGraphicsPref('fpsCap', Number(this.value))" class="rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 outline-none cursor-pointer">${fpsOpts}</select>`)}
+          ${row('Mostrar contador de FPS', 'Pequeño indicador en la esquina durante la partida.', toggleBtn(g.showFps, `setGraphicsPref('showFps', ${!g.showFps})`))}
+          ${row('Animaciones de interfaz', 'Transiciones y parpadeos de paneles y menús.', toggleBtn(g.uiAnimations, `setGraphicsPref('uiAnimations', ${!g.uiAnimations})`))}
+          ${row('Pantalla completa ahora', fsActive ? 'Actualmente en pantalla completa.' : 'Ahora mismo en ventana.', `<button onclick="toggleFullscreenMode()" class="shrink-0 px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer ${fsActive ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-sky-600/25 border-sky-400/60 text-sky-200'}">${fsActive ? 'Salir' : 'Activar'}</button>`)}
+          ${row('Pantalla completa al iniciar partida', 'Se activa al pulsar Nueva Partida / Cargar.', toggleBtn(g.startFullscreen, `setGraphicsPref('startFullscreen', ${!g.startFullscreen})`))}
+        </div>`;
+    }
+
+    // ============================================================================
+    // VALIDACIÓN DE GUARDADOS (antes de cargar nada)
+    // ============================================================================
+    function validateSaveData(data) {
+      const fail = (error) => ({ ok: false, error });
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return fail('El archivo no contiene una partida (no es un objeto JSON).');
+      if (!Number.isFinite(data.version)) return fail('Falta el número de versión: no parece una partida de este juego.');
+      if (data.version < MIN_SAVE_VERSION) return fail(`Partida de la versión ${data.version}: es demasiado antigua (se necesita la ${MIN_SAVE_VERSION} o posterior).`);
+      if (data.version > SAVE_VERSION) return fail(`Partida de una versión más nueva (${data.version}) que la soportada por este juego (${SAVE_VERSION}).`);
+      const tiles = data.tiles;
+      if (!Array.isArray(tiles) || tiles.length < 10 || tiles.length > 200) return fail('El mapa guardado es inválido (filas fuera de rango).');
+      const cols = Array.isArray(tiles[0]) ? tiles[0].length : 0;
+      if (cols < 10 || cols > 200) return fail('El mapa guardado es inválido (columnas fuera de rango).');
+      if (data.gridRows !== undefined && data.gridRows !== tiles.length) return fail('Las dimensiones del mapa no coinciden con sus datos.');
+      if (data.gridCols !== undefined && data.gridCols !== cols) return fail('Las dimensiones del mapa no coinciden con sus datos.');
+      let hasMain = false, buildings = 0;
+      for (let y = 0; y < tiles.length; y++) {
+        const row = tiles[y];
+        if (!Array.isArray(row) || row.length !== cols) return fail(`La fila ${y} del mapa está dañada.`);
+        for (let x = 0; x < cols; x++) {
+          const t = row[x];
+          if (!t || typeof t !== 'object') return fail(`La casilla (${x}, ${y}) está dañada.`);
+          if (t.resource !== null && t.resource !== undefined && !ITEMS[t.resource]) return fail(`Recurso desconocido «${t.resource}» en la casilla (${x}, ${y}).`);
+          if (t.amount !== undefined && !(Number.isFinite(t.amount) && t.amount >= 0)) return fail(`Cantidad inválida en la casilla (${x}, ${y}).`);
+          const b = t.building;
+          if (b) {
+            if (typeof b !== 'object' || typeof b.type !== 'string') return fail(`Edificio dañado en la casilla (${x}, ${y}).`);
+            if (!BUILDINGS[b.type] && b.type !== 'recruiter' && b.type !== 'filter_belt') return fail(`Edificio desconocido «${b.type}» en la casilla (${x}, ${y}).`);
+            if (!Number.isFinite(b.dir) || b.dir < 0 || b.dir > 3) return fail(`Dirección inválida en el edificio de (${x}, ${y}).`);
+            if (b.type === 'main_storage') hasMain = true; else buildings++;
+          }
+        }
+      }
+      if (!hasMain) return fail('La partida no contiene el Almacén Principal.');
+      if (!Number.isFinite(Number(data.credits))) return fail('El dinero guardado no es un número válido.');
+      if (data.operators !== undefined && !Array.isArray(data.operators)) return fail('La lista de operadores está dañada.');
+      if (data.skills !== undefined && (typeof data.skills !== 'object' || data.skills === null)) return fail('Las habilidades guardadas están dañadas.');
+      if (data.beltItems !== undefined && !Array.isArray(data.beltItems)) return fail('Los ítems de las bandas están dañados.');
+      return {
+        ok: true,
+        meta: {
+          version: data.version,
+          savedAt: Number.isFinite(data.savedAt) ? data.savedAt : null,
+          credits: Math.floor(Number(data.credits)),
+          mapLevel: data.mapLevel || 0,
+          size: `${cols}×${tiles.length}`,
+          operators: Array.isArray(data.operators) ? data.operators.length : 0,
+          buildings,
+          seed: Number.isFinite(data.worldSeed) ? data.worldSeed : MASTER_SEED
+        }
+      };
+    }
+
+    function inspectBrowserSave() {
+      let raw;
+      try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { return { status: 'error', error: 'El navegador bloquea el acceso al almacenamiento local.' }; }
+      if (!raw) return { status: 'none' };
+      let data;
+      try { data = JSON.parse(raw); } catch (e) { return { status: 'invalid', error: 'El guardado del navegador está dañado (no se puede leer).' }; }
+      const v = validateSaveData(data);
+      return v.ok ? { status: 'ok', meta: v.meta, data } : { status: 'invalid', error: v.error };
+    }
+
+    function formatSaveMeta(m) {
+      const date = m.savedAt ? new Date(m.savedAt).toLocaleString() : 'fecha desconocida';
+      return `
+        <div class="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-slate-300 mt-2">
+          <div>🕒 <span class="text-slate-400">Guardada:</span> ${date}</div>
+          <div>💵 <span class="text-slate-400">Dinero:</span> <span class="font-mono text-amber-300">$${m.credits.toLocaleString()}</span></div>
+          <div>🗺️ <span class="text-slate-400">Mapa:</span> ${m.size} (expansión ${m.mapLevel})</div>
+          <div>🏗️ <span class="text-slate-400">Edificios:</span> ${m.buildings}</div>
+          <div>👷 <span class="text-slate-400">Operadores:</span> ${m.operators}</div>
+          <div>🌱 <span class="text-slate-400">Semilla:</span> <span class="font-mono">${m.seed}</span> · v${m.version}</div>
+        </div>`;
+    }
+
+    // Carga una partida ya validada y arranca la sesión; devuelve {ok, error?}
+    function loadSaveAndStart(data, persist) {
+      const v = validateSaveData(data);
+      if (!v.ok) return v;
+      try {
+        if (!applySaveData(data)) return { ok: false, error: 'No se pudo aplicar la partida.' };
+      } catch (e) {
+        return { ok: false, error: 'Error al aplicar la partida: ' + (e && e.message ? e.message : 'desconocido') };
+      }
+      if (persist) saveGame(false);
+      beginGameSession();
+      showToast('📂 Partida cargada', 'success');
+      return { ok: true };
+    }
+
+    // ============================================================================
+    // MENÚ PRINCIPAL
+    // ============================================================================
+    function showMainMenu(view = 'main') {
+      menuVisible = true;
+      menuView = view;
+      menuImportState = null;
+      menuNotice = null;
+      listeningKeyAction = null;
+      pendingKeyConflict = null;
+      document.getElementById('main-menu').classList.remove('hidden');
+      renderMainMenu();
+    }
+
+    function hideMainMenu() {
+      menuVisible = false;
+      listeningKeyAction = null;
+      pendingKeyConflict = null;
+      document.getElementById('main-menu').classList.add('hidden');
+    }
+
+    function setMenuView(view) {
+      menuView = view;
+      menuNotice = null;
+      if (view !== 'load') menuImportState = null;
+      listeningKeyAction = null;
+      pendingKeyConflict = null;
+      renderMainMenu();
+    }
+
+    function setMenuSettingsTab(tab) {
+      menuSettingsTab = tab;
+      listeningKeyAction = null;
+      pendingKeyConflict = null;
+      renderMainMenu();
+    }
+
+    function menuBackBar(title) {
+      return `
+        <div class="flex items-center justify-between gap-3 mb-4">
+          <button onclick="setMenuView('main')" class="menu-btn px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 cursor-pointer">← Volver al menú principal</button>
+          <h2 class="font-industrial font-bold text-base sm:text-xl text-amber-400 text-right">${title}</h2>
+        </div>`;
+    }
+
+    function menuNoticeHtml() {
+      if (!menuNotice) return '';
+      const err = menuNotice.type === 'error';
+      return `<div class="mb-3 p-3 rounded-xl text-xs ${err ? 'bg-red-950/50 border border-red-500/60 text-red-100' : 'bg-sky-950/50 border border-sky-500/50 text-sky-100'}">${err ? '❌ ' : 'ℹ️ '}${menuNotice.text}</div>`;
+    }
+
+    function renderMainMenu() {
+      const root = document.getElementById('main-menu-content');
+      if (!root) return;
+      if (menuView === 'main') {
+        const sv = inspectBrowserSave();
+        const loadSub = sv.status === 'ok'
+          ? `Partida guardada · $${sv.meta.credits.toLocaleString()} · ${sv.meta.operators} operadores`
+          : (sv.status === 'none' ? 'No hay partida guardada en este navegador' : '⚠ Guardado con problemas: revísalo aquí');
+        const btn = (icon, title, sub, onclick, tone) => `
+          <button onclick="${onclick}" class="menu-btn w-full text-left p-4 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border ${tone} cursor-pointer">
+            <div class="flex items-center gap-3">
+              <div class="text-2xl">${icon}</div>
+              <div><div class="font-industrial font-bold text-base text-white">${title}</div><div class="text-[11px] text-slate-400 mt-0.5">${sub}</div></div>
+            </div>
+          </button>`;
+        root.innerHTML = `
+          <div class="text-center mb-7">
+            <div class="text-5xl mb-2">🏭</div>
+            <h1 class="font-industrial font-bold text-3xl sm:text-5xl text-amber-400 tracking-wide">FACTORÍA INDUSTRIAL 2D</h1>
+            <p class="text-slate-400 text-xs sm:text-sm mt-2">Automatización, redes eléctricas, operadores y economía dinámica</p>
+          </div>
+          <div class="glass-panel rounded-2xl p-4 sm:p-6 max-w-md mx-auto space-y-3 shadow-2xl">
+            ${btn('🆕', 'Nueva Partida', 'Empieza una fábrica desde cero', sv.status === 'ok' ? "setMenuView('confirmNew')" : 'menuStartNewGame()', 'border-amber-500/50')}
+            ${btn('📂', 'Cargar Partida', loadSub, "setMenuView('load')", 'border-sky-500/50')}
+            ${btn('⚙️', 'Configuración', 'Controles y gráficos', "setMenuView('settings')", 'border-slate-600')}
+          </div>
+          <p class="text-center text-[11px] text-slate-500 mt-4">Las preferencias de controles y gráficos se guardan aparte de tus partidas.</p>`;
+        return;
+      }
+
+      if (menuView === 'confirmNew') {
+        root.innerHTML = `
+          <div class="glass-panel rounded-2xl p-5 sm:p-7 max-w-lg mx-auto text-center space-y-4 shadow-2xl">
+            <div class="text-4xl">⚠️</div>
+            <h2 class="font-industrial font-bold text-lg text-white">Ya hay una partida guardada en este navegador</h2>
+            <p class="text-xs text-slate-400">Si empiezas una partida nueva, el autoguardado (cada 10 min) o un guardado manual <strong>sobrescribirán</strong> la anterior. Puedes exportarla antes desde Cargar Partida o desde el menú de pausa.</p>
+            <div class="flex flex-wrap justify-center gap-3 pt-1">
+              <button onclick="setMenuView('main')" class="menu-btn px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer">← Volver</button>
+              <button onclick="menuStartNewGame()" class="menu-btn px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 cursor-pointer">Empezar de todos modos</button>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (menuView === 'confirmDelete') {
+        root.innerHTML = `
+          <div class="glass-panel rounded-2xl p-5 sm:p-7 max-w-lg mx-auto text-center space-y-4 shadow-2xl">
+            <div class="text-4xl">🗑️</div>
+            <h2 class="font-industrial font-bold text-lg text-white">¿Eliminar la partida guardada del navegador?</h2>
+            <p class="text-xs text-slate-400">Esta acción no se puede deshacer. Tus preferencias de teclas y gráficos no se tocan.</p>
+            <div class="flex flex-wrap justify-center gap-3 pt-1">
+              <button onclick="setMenuView('load')" class="menu-btn px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer">← Cancelar</button>
+              <button onclick="menuDeleteSave()" class="menu-btn px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white cursor-pointer">Sí, eliminar</button>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (menuView === 'load') {
+        const sv = inspectBrowserSave();
+        let browserCard;
+        if (sv.status === 'ok') {
+          browserCard = `
+            <div class="p-4 rounded-2xl bg-slate-900/90 border border-emerald-500/40">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-industrial font-bold text-sm text-emerald-300">💾 Guardado del navegador</div>
+                <div class="flex gap-2">
+                  <button onclick="menuLoadBrowser()" class="menu-btn px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer">▶ Cargar</button>
+                  <button onclick="setMenuView('confirmDelete')" class="menu-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-red-900/60 border border-slate-600 text-xs font-bold text-slate-300 cursor-pointer">🗑️</button>
+                </div>
+              </div>
+              ${formatSaveMeta(sv.meta)}
+            </div>`;
+        } else if (sv.status === 'none') {
+          browserCard = `<div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-700 text-xs text-slate-400">💾 No hay ninguna partida guardada en este navegador.</div>`;
+        } else {
+          browserCard = `
+            <div class="p-4 rounded-2xl bg-red-950/40 border border-red-500/60 space-y-2">
+              <div class="font-industrial font-bold text-sm text-red-300">💾 Guardado del navegador no válido</div>
+              <div class="text-xs text-red-100">❌ ${sv.error}</div>
+              ${sv.status === 'invalid' ? `<button onclick="setMenuView('confirmDelete')" class="menu-btn px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-red-900/60 border border-slate-600 text-xs font-bold text-slate-200 cursor-pointer">🗑️ Eliminar guardado dañado</button>` : ''}
+            </div>`;
+        }
+
+        let importCard;
+        const imp = menuImportState;
+        if (imp && imp.error) {
+          importCard = `
+            <div class="p-4 rounded-2xl bg-red-950/40 border border-red-500/60 space-y-2">
+              <div class="font-industrial font-bold text-sm text-red-300">⬆️ Archivo rechazado: ${imp.name}</div>
+              <div class="text-xs text-red-100">❌ ${imp.error}</div>
+              <div class="text-[11px] text-slate-400">No se ha cargado nada. Elige otro archivo.</div>
+              <button onclick="menuPickImport()" class="menu-btn px-3 py-1.5 rounded-xl bg-purple-600/30 hover:bg-purple-600/50 border border-purple-400/60 text-xs font-bold text-purple-100 cursor-pointer">Elegir otro archivo</button>
+            </div>`;
+        } else if (imp && imp.data) {
+          importCard = `
+            <div class="p-4 rounded-2xl bg-slate-900/90 border border-purple-500/50">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-industrial font-bold text-sm text-purple-300">⬆️ ${imp.name} <span class="text-[10px] text-slate-500 font-normal">(${Math.round(imp.size / 1024)} KB · válido)</span></div>
+                <div class="flex gap-2">
+                  <button onclick="menuConfirmImport()" class="menu-btn px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-xs font-bold text-white cursor-pointer">▶ Cargar esta partida</button>
+                  <button onclick="menuDiscardImport()" class="menu-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-300 cursor-pointer">Descartar</button>
+                </div>
+              </div>
+              ${formatSaveMeta(imp.meta)}
+            </div>`;
+        } else {
+          importCard = `
+            <div class="p-4 rounded-2xl bg-slate-900/90 border border-purple-500/40 flex flex-wrap items-center justify-between gap-3">
+              <div><div class="font-industrial font-bold text-sm text-purple-300">⬆️ Importar archivo (.json)</div><div class="text-[11px] text-slate-400 mt-0.5">Se valida el archivo completo antes de cargar nada.</div></div>
+              <button onclick="menuPickImport()" class="menu-btn px-4 py-2 rounded-xl bg-purple-600/30 hover:bg-purple-600/50 border border-purple-400/60 text-xs font-bold text-purple-100 cursor-pointer">Seleccionar archivo…</button>
+            </div>`;
+        }
+
+        root.innerHTML = `
+          <div class="glass-panel rounded-2xl p-4 sm:p-6 shadow-2xl">
+            ${menuBackBar('📂 Cargar Partida')}
+            ${menuNoticeHtml()}
+            <div class="space-y-3">${browserCard}${importCard}</div>
+            <div class="mt-4"><button onclick="setMenuView('main')" class="menu-btn px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 cursor-pointer">← Volver al menú principal</button></div>
+          </div>`;
+        return;
+      }
+
+      if (menuView === 'settings') {
+        const tabBtn = (id, label) => `<button onclick="setMenuSettingsTab('${id}')" class="menu-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer ${menuSettingsTab === id ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}">${label}</button>`;
+        const body = menuSettingsTab === 'controls'
+          ? buildKeybindingsHtml()
+          : `<div class="space-y-3">${buildResolutionHtml()}${buildGraphicsExtrasHtml()}
+               <div class="text-right"><button onclick="resetGraphicsPrefs()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold text-slate-200 cursor-pointer">↺ Restablecer gráficos</button></div></div>`;
+        root.innerHTML = `
+          <div class="glass-panel rounded-2xl p-4 sm:p-6 shadow-2xl">
+            ${menuBackBar('⚙️ Configuración')}
+            <div class="flex flex-wrap gap-2 mb-4">${tabBtn('controls', '⌨️ Controles')}${tabBtn('graphics', '🖼️ Gráficos')}</div>
+            <div class="max-h-[62vh] overflow-y-auto pr-1">${body}</div>
+            <p class="text-[11px] text-slate-500 mt-3">✔ Los cambios se aplican y se guardan al instante, de forma independiente a las partidas.</p>
+            <div class="mt-3"><button onclick="setMenuView('main')" class="menu-btn px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 cursor-pointer">← Volver al menú principal</button></div>
+          </div>`;
+        return;
+      }
+    }
+
+    function menuStartNewGame() {
+      initNewGame();
+      applyPrefsToState();
+      beginGameSession();
+    }
+
+    function menuLoadBrowser() {
+      const sv = inspectBrowserSave();
+      if (sv.status !== 'ok') { menuNotice = { type: 'error', text: sv.error || 'No hay partida guardada.' }; renderMainMenu(); return; }
+      const res = loadSaveAndStart(sv.data, false);
+      if (!res.ok) { menuNotice = { type: 'error', text: res.error }; renderMainMenu(); }
+    }
+
+    function menuDeleteSave() {
+      try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+      menuNotice = { type: 'info', text: 'Partida del navegador eliminada.' };
+      menuView = 'load';
+      renderMainMenu();
+    }
+
+    function menuPickImport() {
+      const input = document.getElementById('menu-import-input');
+      input.value = '';
+      input.click();
+    }
+
+    function handleMenuImportFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const name = file.name;
+      if (file.size > 40 * 1024 * 1024) { menuImportState = { name, size: file.size, error: 'El archivo es demasiado grande para ser una partida (máx. 40 MB).' }; renderMainMenu(); return; }
+      const reader = new FileReader();
+      reader.onerror = () => { menuImportState = { name, size: file.size, error: 'No se pudo leer el archivo.' }; renderMainMenu(); };
+      reader.onload = (ev) => {
+        let parsed;
+        try { parsed = JSON.parse(ev.target.result); }
+        catch (e) { menuImportState = { name, size: file.size, error: 'El archivo no es un JSON válido (está dañado o no es una partida).' }; renderMainMenu(); return; }
+        const v = validateSaveData(parsed);
+        menuImportState = v.ok ? { name, size: file.size, data: parsed, meta: v.meta } : { name, size: file.size, error: v.error };
+        menuNotice = null;
+        renderMainMenu();
+      };
+      reader.readAsText(file);
+    }
+
+    function menuConfirmImport() {
+      if (!menuImportState || !menuImportState.data) return;
+      const res = loadSaveAndStart(menuImportState.data, true);
+      if (!res.ok) { menuImportState = { name: menuImportState.name, size: menuImportState.size, error: res.error }; renderMainMenu(); }
+    }
+
+    function menuDiscardImport() { menuImportState = null; renderMainMenu(); }
 
     function parseAspectRatio(aspectStr) {
       if (!aspectStr || aspectStr === 'auto' || aspectStr === 'manual') return null;
@@ -1114,7 +2148,7 @@
       applyDisplaySettings();
       camera.x = -(GRID_COLS * TILE_SIZE) / 2 + frameRenderSize.width / 2;
       camera.y = -(GRID_ROWS * TILE_SIZE) / 2 + frameRenderSize.height / 2;
-      renderModalContent();
+      refreshSettingsViews();
       showToast(`🖥️ Perfil aplicado: ${preset.label}`, 'info');
     }
 
@@ -1128,7 +2162,7 @@
         state.displaySettings.height = Math.max(240, Math.round(state.displaySettings.width / ratio));
       }
       applyDisplaySettings();
-      renderModalContent();
+      refreshSettingsViews();
     }
 
     function updateManualResolution(dim, value) {
@@ -1193,7 +2227,7 @@
       applyDisplaySettings();
       camera.x = -(GRID_COLS * TILE_SIZE) / 2 + frameRenderSize.width / 2;
       camera.y = -(GRID_ROWS * TILE_SIZE) / 2 + frameRenderSize.height / 2;
-      renderModalContent();
+      refreshSettingsViews();
       showToast(`✨ Detectado: ${vw}×${vh} (${detectedAspect === 'manual' ? `${ratio.toFixed(2)}:1` : detectedAspect})`, 'success');
     }
 
@@ -1237,7 +2271,7 @@
       } catch (err) {
         showToast('No se pudo cambiar el modo de pantalla completa', 'error');
       }
-      renderModalContent();
+      refreshSettingsViews();
     }
 
     function applyUIScale() {
@@ -1252,9 +2286,10 @@
     function setUIScale(newScale) {
       state.uiScale = Math.min(1.35, Math.max(0.75, Number(newScale) || 1.0));
       applyUIScale();
-      if (!document.getElementById('modal-overlay').classList.contains('hidden') && activeModalTab === 'pause') {
-        renderModalContent();
-      }
+      const pct = Math.round(state.uiScale * 100);
+      document.querySelectorAll('.ui-scale-label').forEach(el => { el.textContent = pct + '%'; });
+      document.querySelectorAll('.ui-scale-slider').forEach(el => { el.value = pct; });
+      persistPrefs();
     }
 
     function initNewGame() {
@@ -1275,6 +2310,8 @@
         operators: [],
         nextOpId: 1,
         wires: [],
+        worldSeed: RANDOMIZE_SEED_ON_NEW_GAME ? (1 + Math.floor(Math.random() * 2147483000)) : MASTER_SEED,
+        worldDensity: WORLD_DENSITY,
         mapLevel: 0,
         demolishCount: 0,
         gameSpeed: 1,
@@ -1287,6 +2324,7 @@
         },
         keybinds: { ...(state.keybinds || DEFAULT_KEYBINDS) }
       };
+      applyPrefsToState();
       generateWorld();
       initMarketStats();
       generateContracts();
@@ -1321,13 +2359,94 @@
       return false;
     }
 
+    // El origen de mundo (0,0) del generador es el centro de la rejilla. Las expansiones añaden el mismo
+    // margen a ambos lados, así que el centro siempre queda en floor(tamaño / 2) tras desplazar las coordenadas.
+    function getWorldOrigin() { return { x: Math.floor(GRID_COLS / 2), y: Math.floor(GRID_ROWS / 2) }; }
+
+    function createMaterialGen() {
+      return new MaterialGenerator({
+        masterSeed: state.worldSeed,
+        densityMultiplier: state.worldDensity,
+        chunkSize: 16,
+        distanceRange: 60
+      });
+    }
+
+    // Aplica el TIPO de material que decide el generador a las casillas que cumplan shouldFill(x, y).
+    // Las CANTIDADES usan la fórmula que ya tenía el juego (spawnResourcePatch):
+    //   cantidad = max(120, floor(riqueza · (1 − dist / (radio + 1.8)))), con dist al centro de la veta y radio = alcance de la veta.
+    function applyGeneratedMaterials(shouldFill, richnessFor, allowFn = null) {
+      if (!materialGen) materialGen = createMaterialGen();
+      const o = getWorldOrigin();
+      const filled = new Map();
+      for (let y = 0; y < GRID_ROWS; y++) {
+        for (let x = 0; x < GRID_COLS; x++) {
+          if (!shouldFill(x, y)) continue;
+          if (allowFn && !allowFn(x, y)) continue;
+          const id = materialGen.getMaterialAt(x - o.x, y - o.y);
+          if (!id) continue;
+          state.tiles[y][x].resource = id;
+          state.tiles[y][x].amount = 0;
+          filled.set(x + ',' + y, { x, y, type: id });
+        }
+      }
+      // Agrupar en vetas (8 vecinos, mismo material) y asignar cantidades con la fórmula existente
+      const seen = new Set();
+      for (const [key, c0] of filled) {
+        if (seen.has(key)) continue;
+        const comp = [];
+        const stack = [c0];
+        seen.add(key);
+        while (stack.length) {
+          const c = stack.pop();
+          comp.push(c);
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (!dx && !dy) continue;
+              const k = (c.x + dx) + ',' + (c.y + dy);
+              const n = filled.get(k);
+              if (n && !seen.has(k) && n.type === c0.type) { seen.add(k); stack.push(n); }
+            }
+          }
+        }
+        const mx = comp.reduce((a, c) => a + c.x, 0) / comp.length;
+        const my = comp.reduce((a, c) => a + c.y, 0) / comp.length;
+        const radius = Math.max(2, ...comp.map(c => Math.hypot(c.x - mx, c.y - my)));
+        const richness = richnessFor(c0.type);
+        for (const c of comp) {
+          const dist = Math.hypot(c.x - mx, c.y - my);
+          state.tiles[c.y][c.x].amount = Math.max(120, Math.floor(richness * (1 - dist / (radius + 1.8))));
+        }
+      }
+    }
+
+    // Garantiza que los 4 recursos básicos existan en la zona inicial (≤ 12 casillas del Almacén Principal).
+    // Si el generador no puso alguno, se añade una pequeña veta determinista.
+    function ensureStartResources(richnessTable, allowFn) {
+      const o = { x: Math.floor(GRID_COLS / 2), y: Math.floor(GRID_ROWS / 2) };
+      const types = ['iron_ore', 'copper_ore', 'coal', 'stone'];
+      const slots = [{ dx: -8, dy: -5 }, { dx: 8, dy: -5 }, { dx: -8, dy: 6 }, { dx: 8, dy: 6 }, { dx: 0, dy: -9 }, { dx: 0, dy: 9 }];
+      const has = (type) => {
+        for (let y = 0; y < GRID_ROWS; y++) for (let x = 0; x < GRID_COLS; x++) {
+          const t = state.tiles[y][x];
+          if (t.resource === type && t.amount > 0 && Math.hypot(x - o.x, y - o.y) <= 12) return true;
+        }
+        return false;
+      };
+      let counter = 0;
+      const rand = () => materialGen._hashUnit(state.worldSeed | 0, counter++, 4242); // determinista
+      for (const type of types) {
+        if (has(type)) continue;
+        let slot = slots.find(sl => !hasResourceWithin(o.x + sl.dx, o.y + sl.dy, 4)) || slots[0];
+        spawnResourcePatch(o.x + slot.dx, o.y + slot.dy, type, 2, richnessTable[type], allowFn, rand);
+      }
+    }
+
     function generateWorld() {
       state.tiles = [];
       for (let y = 0; y < GRID_ROWS; y++) {
         const row = [];
-        for (let x = 0; x < GRID_COLS; x++) {
-          row.push({ resource: null, amount: 0, building: null });
-        }
+        for (let x = 0; x < GRID_COLS; x++) row.push({ resource: null, amount: 0, building: null });
         state.tiles.push(row);
       }
 
@@ -1340,46 +2459,16 @@
       placeMultiTileBuilding(main, cx, cy);
 
       const awayFromMain = (nx, ny) => Math.abs(nx - cx) > 2 || Math.abs(ny - cy) > 2;
-
-      // 1) Los 4 recursos básicos SIEMPRE en la zona inicial (alrededor del Almacén Principal),
-      //    con una separación mínima mayor entre yacimientos.
       const richness = { iron_ore: 1100, copper_ore: 1100, coal: 1300, stone: 1000 };
-      const types = shuffleArray(['iron_ore', 'copper_ore', 'coal', 'stone']);
-      const slots = shuffleArray([{ dx: -8, dy: -5 }, { dx: 8, dy: -5 }, { dx: -8, dy: 6 }, { dx: 8, dy: 6 }]);
-      const centers = [];
-      types.forEach((type, i) => {
-        let best = null;
-        for (let attempt = 0; attempt < 40 && !best; attempt++) {
-          const jx = attempt === 0 ? 0 : Math.floor(Math.random() * 3) - 1;
-          const jy = attempt === 0 ? 0 : Math.floor(Math.random() * 3) - 1;
-          const rx = cx + slots[i].dx + jx;
-          const ry = cy + slots[i].dy + jy;
-          if (rx < 3 || ry < 3 || rx >= GRID_COLS - 3 || ry >= GRID_ROWS - 3) continue;
-          if (centers.every(c => Math.hypot(c.x - rx, c.y - ry) >= INITIAL_PATCH_MIN_DIST)) best = { x: rx, y: ry };
-        }
-        if (!best) best = { x: cx + slots[i].dx, y: cy + slots[i].dy };
-        centers.push(best);
-        spawnResourcePatch(best.x, best.y, type, 2, richness[type], awayFromMain);
-      });
 
-      // 2) Yacimientos extra, respetando el espacio libre mínimo entre fuentes
-      const extraTypes = shuffleArray(['iron_ore', 'copper_ore', 'coal', 'stone']);
-      for (let i = 0; i < 3; i++) {
-        let spot = null;
-        for (let t = 0; t < 120 && !spot; t++) {
-          const rx = 3 + Math.floor(Math.random() * (GRID_COLS - 6));
-          const ry = 3 + Math.floor(Math.random() * (GRID_ROWS - 6));
-          if (Math.hypot(rx - cx, ry - cy) < 7) continue;
-          if (hasResourceWithin(rx, ry, 2 + PATCH_MIN_GAP)) continue;
-          spot = { x: rx, y: ry };
-        }
-        if (spot) spawnResourcePatch(spot.x, spot.y, extraTypes[i], 2, 1200, awayFromMain);
-      }
+      materialGen = createMaterialGen();
+      applyGeneratedMaterials(() => true, t => richness[t] || 1100, awayFromMain);
+      ensureStartResources(richness, awayFromMain);
 
       state.initialMapReserves = getMapRemainingReserves();
     }
 
-    function spawnResourcePatch(centerX, centerY, type, radius, richness, allowFn = null) {
+    function spawnResourcePatch(centerX, centerY, type, radius, richness, allowFn = null, rand = Math.random) {
       for (let dy = -radius; dy <= radius; dy++) {
         for (let dx = -radius; dx <= radius; dx++) {
           const nx = centerX + dx;
@@ -1387,7 +2476,7 @@
           if (nx >= 0 && nx < GRID_COLS && ny >= 0 && ny < GRID_ROWS) {
             if (allowFn && !allowFn(nx, ny)) continue;
             const dist = Math.hypot(dx, dy);
-            if (dist <= radius * (0.62 + Math.random() * 0.30)) {
+            if (dist <= radius * (0.62 + rand() * 0.30)) {
               state.tiles[ny][nx].resource = type;
               state.tiles[ny][nx].amount = Math.max(120, Math.floor(richness * (1 - dist / (radius + 1.8))));
             }
@@ -2748,6 +3837,7 @@
     }
 
     function pumpSimulation(budgetMs) {
+      if (!gameRunning) return;
       const now = performance.now();
       let elapsed = (now - lastPumpTime) / 1000;
       lastPumpTime = now;
@@ -2768,9 +3858,18 @@
       if (ran) updateHUD(lastHudArgs[0], lastHudArgs[1]);
     }
 
+    let visibilityHandlerInstalled = false;
+
+    function stopBackgroundClock() {
+      if (bgWorker) { try { bgWorker.terminate(); } catch (e) {} bgWorker = null; }
+      if (bgFallbackTimer) { clearInterval(bgFallbackTimer); bgFallbackTimer = null; }
+    }
+
     function startBackgroundClock() {
+      stopBackgroundClock();
       const tickIfNeeded = () => {
         // el render ya lo hace en primer plano; aquí solo cubrimos segundo plano o un rAF detenido
+        if (!gameRunning) return;
         if (document.hidden || performance.now() - lastRafAt > 300) pumpSimulation(150);
       };
       const fallback = () => {
@@ -2785,20 +3884,40 @@
       } catch (e) {
         fallback();
       }
-      document.addEventListener('visibilitychange', () => pumpSimulation(document.hidden ? 150 : 400));
+      if (!visibilityHandlerInstalled) {
+        visibilityHandlerInstalled = true;
+        document.addEventListener('visibilitychange', () => { if (gameRunning) pumpSimulation(document.hidden ? 150 : 400); });
+      }
     }
 
+    let gameRunning = false;
+    let rafId = 0;
+    let lastRenderAt = 0;
+    let fpsFrames = 0;
+    let fpsStamp = 0;
+
     function gameLoop(now) {
-      const rawDt = Math.min(Math.max(0, (now - lastTime) / 1000), 0.1);
-      lastTime = now;
+      if (!gameRunning) { rafId = 0; return; }
       lastRafAt = performance.now();
-      animTick += rawDt;
-
       pumpSimulation(document.hidden ? 150 : 25);
-      updateParticles(rawDt);
-      render();
 
-      requestAnimationFrame(gameLoop);
+      // Límite de FPS: la simulación sigue su ritmo; solo se limita el dibujado
+      const cap = userPrefs.graphics.fpsCap;
+      if (!(cap > 0) || now - lastRenderAt >= 1000 / cap - 1.5) {
+        const rawDt = Math.min(Math.max(0, (now - lastRenderAt) / 1000), 0.1);
+        lastRenderAt = now;
+        animTick += rawDt;
+        updateParticles(rawDt);
+        render();
+        fpsFrames++;
+        if (now - fpsStamp >= 500) {
+          const el = document.getElementById('fps-counter');
+          if (el && userPrefs.graphics.showFps) el.textContent = `${Math.round(fpsFrames * 1000 / (now - fpsStamp))} FPS`;
+          fpsFrames = 0;
+          fpsStamp = now;
+        }
+      }
+      rafId = requestAnimationFrame(gameLoop);
     }
 
     function updateSimulation(dt, skipHud = false) {
@@ -4315,6 +5434,8 @@
     }
 
     function spawnSmoke(gx, gy, color) {
+      const q = particleQuality();
+      if (q <= 0 || Math.random() > q || state.particles.length > 600) return;
       state.particles.push({
         type: 'smoke',
         x: (gx + 0.5) * TILE_SIZE + (Math.random() - 0.5) * 10,
@@ -4327,8 +5448,16 @@
       });
     }
 
+    function particleQuality() {
+      const q = PARTICLE_QUALITY[userPrefs.graphics.particleQuality];
+      return q === undefined ? 1 : q;
+    }
+
     function spawnSparks(gx, gy, color) {
-      for (let i = 0; i < 4; i++) {
+      const q = particleQuality();
+      if (q <= 0 || state.particles.length > 600) return;
+      const count = Math.max(1, Math.round(4 * q));
+      for (let i = 0; i < count; i++) {
         state.particles.push({
           type: 'spark',
           x: (gx + 0.5) * TILE_SIZE,
@@ -4344,6 +5473,9 @@
 
     // Ráfaga de partículas en coordenadas de mundo (px)
     function spawnBurst(px, py, color, n = 8) {
+      const q = particleQuality();
+      if (q <= 0 || state.particles.length > 600) return;
+      n = Math.max(1, Math.round(n * q));
       for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2;
         const v = 30 + Math.random() * 55;
@@ -4535,16 +5667,7 @@
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
         const key = e.key.toLowerCase();
 
-        if (listeningKeyAction) {
-          e.preventDefault();
-          state.keybinds[listeningKeyAction] = key;
-          listeningKeyAction = null;
-          updateControlsHUD();
-          renderHotbar();
-          renderModalContent();
-          showToast('✅ Tecla actualizada correctamente', 'success');
-          return;
-        }
+        if (listeningKeyAction) return; // la reasignación la gestiona el capturador global (installGlobalRebindCapture)
 
         const kb = state.keybinds || DEFAULT_KEYBINDS;
 
@@ -5860,6 +6983,7 @@
                 <button onclick="toggleFullscreenMode()" class="px-3.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${fsActive ? 'bg-amber-500/20 hover:bg-amber-500/35 border-amber-400 text-amber-300' : 'bg-sky-600/25 hover:bg-sky-600/40 border-sky-400/60 text-sky-200'}">
                   ${fsActive ? '🪟 Salir de Pantalla Completa' : '🖥️ Pantalla Completa'}
                 </button>
+                <button onclick="returnToMainMenu()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 cursor-pointer">🏠 Menú Principal</button>
                 <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer">▶ Continuar Partida</button>
               </div>
             </div>
@@ -5925,13 +7049,13 @@
                   <h4 class="font-industrial font-bold text-xs uppercase tracking-wider text-amber-400">🖥️ Escalado de Interfaz (HUD)</h4>
                   <p class="text-[11px] text-slate-400">Ajusta el tamaño del HUD y paneles si juegas en una pantalla pequeña o compacta.</p>
                 </div>
-                <span class="font-mono text-sm font-bold text-amber-300 bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-700">${scalePct}%</span>
+                <span class="ui-scale-label font-mono text-sm font-bold text-amber-300 bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-700">${scalePct}%</span>
               </div>
 
               <div class="flex flex-wrap items-center gap-2 pt-1">
                 <input type="range" min="75" max="135" step="5" value="${scalePct}"
                   oninput="setUIScale(this.value / 100)"
-                  class="flex-1 min-w-[160px] accent-amber-500 cursor-pointer" />
+                  class="ui-scale-slider flex-1 min-w-[160px] accent-amber-500 cursor-pointer" />
                 <div class="flex items-center gap-1">
                   <button onclick="setUIScale(0.75)" class="px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer">75%</button>
                   <button onclick="setUIScale(0.85)" class="px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer">85%</button>
@@ -5941,13 +7065,15 @@
               </div>
             </div>
 
+            ${buildGraphicsExtrasHtml()}
+
             <!-- Gestión de Partidas -->
             <div>
               <h4 class="font-industrial font-bold text-xs uppercase tracking-wider text-sky-400 mb-2.5">💾 Almacenamiento y Respaldo de Partida</h4>
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 <button onclick="saveGame(true)" class="p-3 rounded-xl bg-slate-900 hover:bg-emerald-950/50 border border-emerald-500/40 text-left transition cursor-pointer">
                   <div class="text-sm font-bold text-emerald-300">💾 Guardar en Navegador</div>
-                  <div class="text-[11px] text-slate-400 mt-0.5">Guarda progreso, escalado, pantalla y teclas.</div>
+                  <div class="text-[11px] text-slate-400 mt-0.5">Guarda el progreso (teclas y gráficos se guardan aparte).</div>
                 </button>
 
                 <button onclick="manualLoadFromBrowser()" class="p-3 rounded-xl bg-slate-900 hover:bg-sky-950/50 border border-sky-500/40 text-left transition cursor-pointer">
@@ -5972,14 +7098,7 @@
               </div>
             </div>
 
-            <!-- Reasignación de Teclas -->
-            <div>
-              <div class="flex items-center justify-between mb-2.5">
-                <h4 class="font-industrial font-bold text-xs uppercase tracking-wider text-amber-400">⌨️ Configuración y Reasignación de Teclas</h4>
-                <button onclick="resetDefaultKeybinds()" class="text-[11px] text-slate-400 hover:text-white underline cursor-pointer">Restaurar por defecto</button>
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">${keyRows}</div>
-            </div>
+            ${buildKeybindingsHtml()}
           </div>
         `;
       }
@@ -5987,15 +7106,16 @@
 
     function startRebindKey(action) {
       listeningKeyAction = action;
-      renderModalContent();
+      pendingKeyConflict = null;
+      rerenderSettingsViews();
     }
 
     function resetDefaultKeybinds() {
       state.keybinds = { ...DEFAULT_KEYBINDS };
       listeningKeyAction = null;
-      updateControlsHUD();
-      renderHotbar();
-      renderModalContent();
+      pendingKeyConflict = null;
+      if (gameRunning) { updateControlsHUD(); renderHotbar(); }
+      refreshSettingsViews();
       showToast('⌨️ Teclas restauradas a valores predeterminados', 'info');
     }
 
@@ -6125,22 +7245,8 @@
       state.particles = [];
 
       const before = getMapRemainingReserves();
-      const types = ['iron_ore', 'copper_ore', 'coal', 'stone'];
-      const count = Math.max(4, Math.round((newC * newR - oldC * oldR) * 0.0065 * (1 + bonus)));
-      for (let i = 0; i < count; i++) {
-        const radius = 2 + Math.floor(Math.random() * 2);
-        let spot = null;
-        for (let tries = 0; tries < 80 && !spot; tries++) {
-          const rx = 2 + Math.floor(Math.random() * (newC - 4));
-          const ry = 2 + Math.floor(Math.random() * (newR - 4));
-          if (!isRing(rx, ry)) continue;
-          if (hasResourceWithin(rx, ry, radius + PATCH_MIN_GAP)) continue; // espacio libre mínimo entre yacimientos
-          spot = { x: rx, y: ry };
-        }
-        if (!spot) continue;
-        const type = types[Math.floor(Math.random() * types.length)];
-        spawnResourcePatch(spot.x, spot.y, type, radius, Math.round(1400 * (1 + bonus)), isRing);
-      }
+      // Las casillas nuevas (el anillo) se piden al generador con el nuevo origen; lo ya generado no se toca
+      applyGeneratedMaterials((x, y) => isRing(x, y), () => Math.round(1400 * (1 + bonus)), null);
       const after = getMapRemainingReserves();
       for (const k of Object.keys(after)) {
         state.initialMapReserves[k] = (state.initialMapReserves[k] || 0) + Math.max(0, after[k] - (before[k] || 0));
@@ -6187,7 +7293,7 @@
 
     function buildSavePayload() {
       return {
-        version: 10,
+        version: SAVE_VERSION,
         savedAt: Date.now(),
         gridCols: GRID_COLS,
         gridRows: GRID_ROWS,
@@ -6205,9 +7311,9 @@
         operators: state.operators,
         nextOpId: state.nextOpId,
         wires: state.wires,
-        uiScale: state.uiScale || 1.0,
-        displaySettings: state.displaySettings || { presetId: 'auto_full', width: 0, height: 0, aspectRatio: 'auto' },
-        keybinds: { ...DEFAULT_KEYBINDS, ...(state.keybinds || {}) }
+        worldSeed: state.worldSeed,
+        worldDensity: state.worldDensity
+        // Las preferencias de controles y gráficos NO se guardan aquí: viven aparte (PREFS_KEY)
       };
     }
 
@@ -6241,6 +7347,9 @@
         ? data.wires.filter(w => w && w.a && w.b && Number.isFinite(w.a.x) && Number.isFinite(w.a.y) && Number.isFinite(w.b.x) && Number.isFinite(w.b.y))
         : [];
       wiringFrom = null;
+      state.worldSeed = Number.isFinite(data.worldSeed) ? data.worldSeed : MASTER_SEED;
+      state.worldDensity = Number.isFinite(data.worldDensity) ? data.worldDensity : WORLD_DENSITY;
+      materialGen = createMaterialGen();
       state.operators = (Array.isArray(data.operators) ? data.operators : []).filter(o => o && Number.isFinite(o.x) && Number.isFinite(o.y)).map(o => ({
         id: o.id, x: o.x, y: o.y, order: o.order || null, status: o.status || 'idle',
         assigned: o.assigned || null, slot: o.slot || 0, mineT: o.mineT || 0, jx: o.jx || 0, jy: o.jy || 0,
@@ -6251,19 +7360,12 @@
       invalidateCaps();
       state.mapLevel = data.mapLevel || 0;
       state.demolishCount = data.demolishCount || 0;
-      state.uiScale = Math.min(1.35, Math.max(0.75, Number(data.uiScale) || getAutoScreenScale()));
-      state.displaySettings = data.displaySettings
-        ? {
-            presetId: data.displaySettings.presetId || 'auto_full',
-            width: Number(data.displaySettings.width) || 0,
-            height: Number(data.displaySettings.height) || 0,
-            aspectRatio: data.displaySettings.aspectRatio || 'auto'
-          }
-        : { presetId: 'auto_full', width: 0, height: 0, aspectRatio: 'auto' };
+      // Las preferencias son independientes de la partida; si aún no existían, se adoptan una vez desde guardados antiguos
+      if (!userPrefsExisted) adoptLegacyPrefsFromSave(data);
       state.particles = [];
       state.beltItems = (data.beltItems || []).filter(it =>
         it && it.x >= 0 && it.x < GRID_COLS && it.y >= 0 && it.y < GRID_ROWS && ITEMS[it.type]);
-      state.keybinds = { ...DEFAULT_KEYBINDS, ...(data.keybinds || {}) };
+      applyPrefsToState();
 
       if (Object.keys(state.marketStats).length === 0) initMarketStats();
       if (state.contracts.length === 0) generateContracts();
@@ -6293,7 +7395,9 @@
       try {
         const raw = localStorage.getItem(SAVE_KEY);
         if (!raw) return false;
-        return applySaveData(JSON.parse(raw));
+        const data = JSON.parse(raw);
+        if (!validateSaveData(data).ok) return false;
+        return applySaveData(data);
       } catch (e) {
         return false;
       }
@@ -6348,6 +7452,8 @@
       reader.onload = (ev) => {
         try {
           const parsed = JSON.parse(ev.target.result);
+          const vv = validateSaveData(parsed);
+          if (!vv.ok) { showToast('❌ ' + vv.error, 'error'); return; }
           if (applySaveData(parsed)) {
             saveGame(false);
             applyDisplaySettings();
